@@ -447,3 +447,19 @@
  .session-exercise-results button { align-items:flex-start; flex-direction:column; }
  .session-exercise-picker { padding-top:12px; }
 }
+
+.training-choices { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; }
+.training-choices article { display:flex; flex-direction:column; align-items:flex-start; }
+.training-choices h3 { margin:10px 0 0; }
+.training-choices p { flex:1; }
+.cycle-archive { margin-top:32px; }
+.cycle-archive select { display:block; width:100%; max-width:680px; margin-top:8px; }
+.cycle-editions summary,.cycle-session summary { cursor:pointer; padding:12px 0; color:var(--text-muted); }
+.cycle-edition { padding:12px 0 20px; }
+.cycle-edition li { margin:6px 0; }
+.cycle-session-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 32px; margin-top:16px; }
+.cycle-session { padding:16px 0; border-top:1px solid var(--border); min-width:0; }
+.cycle-session-heading { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.cycle-session-heading>div { flex:1; min-width:120px; display:grid; gap:5px; }
+.cycle-session-status { color:var(--text-muted); font-size:13px; }
+@media(max-width:900px) { .training-choices,.cycle-session-list { grid-template-columns:1fr; } .training-choices { gap:28px; } }

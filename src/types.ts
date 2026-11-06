@@ -23,7 +23,7 @@ export interface Exercise {
 export interface PlanItem { id: string; exerciseId: string; sets: number; reps: number; load: number; equipment?: string }
 export interface Split { id: string; name: string; items: PlanItem[] }
 export interface Plan { name: string; startDate: string; weeks: number; days: string[]; splits: Split[] }
-export interface Cycle extends Plan { id: string; appliedAt: string; effectiveFrom?: string; previousCycleId?: string }
+export interface Cycle extends Plan { id: string; appliedAt: string; effectiveFrom?: string; previousCycleId?: string; cycleGroupId?: string }
 export interface LoggedSet { id: string; weight: number; reps: number; rir: number | null; warmup: boolean; done: boolean; skipped?: boolean }
 export interface LoggedExercise {
   id: string

@@ -50,23 +50,10 @@ test('moving skipped training does not double-count the weekly plan', async()=>{
 })
 
 
-test('active weekly workouts remain on the daily schedule after cycle end',()=>{
+test('ended cycles leave the daily schedule empty until explicitly continued',()=>{
  const s=state(),before=JSON.stringify(s)
- assert.equal(plannedSplit(s,'2026-11-03').name,'Pull')
- assert.equal(plannedSplit(s,'2026-11-05').name,'Pull')
- assert.equal(plannedSplit(s,'2026-11-06'),null)
- assert.equal(dayEntries(s,'2026-11-03').filter(e=>e.kind==='workout').length,1)
+ assert.equal(plannedSplit(s,'2026-11-03'),null)
+ assert.equal(dayEntries(s,'2026-11-03').filter(e=>e.kind==='workout').length,0)
  assert.equal(JSON.stringify(s),before)
- const move=acceptTrainingMove(s,'2026-11-03','2026-11-04','after-cycle')
- assert.equal(plannedSplit(s,'2026-11-03'),null)
- assert.equal(plannedSplit(s,'2026-11-04').name,'Pull')
- undoTrainingMove(s,move.id)
- assert.equal(plannedSplit(s,'2026-11-03').name,'Pull')
-})
-
-test('a new cycle supersedes the recurring routine without extending archived cycles',()=>{
- const s=state();s.cycles.push({...s.cycles[0],id:'new',previousCycleId:'cycle',effectiveFrom:'2026-11-09',startDate:'2026-11-09',days:['','','','pull','','','']});s.activeCycleId='new'
- assert.equal(plannedSplit(s,'2026-11-03'),null)
- assert.equal(plannedSplit(s,'2026-11-10'),null)
- assert.equal(plannedSplit(s,'2026-11-11').name,'Pull')
+ assert.throws(()=>acceptTrainingMove(s,'2026-10-27','2026-11-03','outside-cycle'))
 })

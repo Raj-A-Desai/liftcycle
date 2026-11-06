@@ -8,6 +8,7 @@ import type { LiftCycleState, Exercise, Workout, Cycle, PlanItem, LoggedExercise
 import { supabase } from './supabase'
 import { emptyRhythm, normalizeRhythm, dateKey } from './rhythm'
 import { plannedSplit } from './planning'
+import { cycleGroupId } from './cycleHistory'
 import { progression } from './workoutIntelligence'
 import { saveWeeklyReview, validateWeeklyReview } from './weeklyReview'
 
@@ -386,6 +387,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
       id: uuid(),
       appliedAt: new Date().toISOString(),
       previousCycleId: previous.id,
+      cycleGroupId: cycleGroupId(state.value, previous),
       effectiveFrom,
     }
     state.value.cycles.push(version)
@@ -406,17 +408,19 @@ export const useLiftStore = defineStore('liftcycle', () => {
     state.value.activeCycleId = cycle.id
   }
 
-  function restartCycle(date = dateKey()) {
+  function continueCycle(date = dateKey()) {
     const previous = activeCycle.value
     if (!previous) return
     const cycle: Cycle = {
       ...deepCopy(previous), id: uuid(), startDate: date,
+      cycleGroupId: cycleGroupId(state.value, previous),
       appliedAt: new Date().toISOString(), previousCycleId: previous.id,
       effectiveFrom: date,
     }
     state.value.cycles.push(cycle)
     state.value.activeCycleId = cycle.id
-    state.value.plan = { ...deepCopy(state.value.plan), startDate: date }
+    const { id, appliedAt, previousCycleId, effectiveFrom, cycleGroupId: group, ...plan } = cycle
+    state.value.plan = deepCopy(plan)
   }
 
   function cycleForDate(date: string): Cycle | null {
@@ -591,6 +595,6 @@ export const useLiftStore = defineStore('liftcycle', () => {
   }
 
   return { state, hydrated, authReady, userId, userEmail, syncStatus, syncError, activeCycle, hydrateLocal, setSession, pullCloudOrSeed, pushCloud, useThisDevice, updateActiveCycle,
-    addExercise, updateExercise, deleteExercise, addPlanItem, applyCycle, restartCycle, scheduledSplitForDate, suggestion, startWorkout, startFreeformWorkout, skipWorkoutDraft, skipScheduledWorkout, resumeSkippedWorkout, saveDraft, editWorkout, deleteWorkout,
+    addExercise, updateExercise, deleteExercise, addPlanItem, applyCycle, continueCycle, scheduledSplitForDate, suggestion, startWorkout, startFreeformWorkout, skipWorkoutDraft, skipScheduledWorkout, resumeSkippedWorkout, saveDraft, editWorkout, deleteWorkout,
     muscleTotalsForWeek, saveReview, importState, exportState, signIn, signInWithPassword, setPassword, signOut }
 })

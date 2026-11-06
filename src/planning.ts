@@ -14,7 +14,7 @@ export function plannedSplit(state: LiftCycleState, date: string): Split | null 
   if (moved) return state.cycles.find(c=>c.id === moved.cycleId)?.splits.find(s=>s.id === moved.splitId) ?? null
   if (state.trainingMoves?.some(m=>m.fromDate === date)) return null
   const cycle = cycleOn(state, date)
-  const id = cycle && splitForCalendarDate(cycle, date, cycle.id === state.activeCycleId)
+  const id = cycle && splitForCalendarDate(cycle, date)
   return cycle?.splits.find(s=>s.id === id) ?? null
 }
 export function dayEntries(state: LiftCycleState, date: string) {
@@ -94,7 +94,7 @@ export function undoIntentionMove(intention: Intention) {
 }
 export function acceptTrainingMove(state: LiftCycleState, from: string, to: string, id: string): TrainingMove {
   const split = plannedSplit(state,from), cycle = cycleOn(state,from)
-  if (!split || !cycle || cycleOn(state,to)?.id !== cycle.id || !splitForCalendarDate({...cycle,days:Array(7).fill(split.id)},to,cycle.id === state.activeCycleId)) throw new Error('This session cannot move outside its cycle.')
+  if (!split || !cycle || cycleOn(state,to)?.id !== cycle.id || !splitForCalendarDate({...cycle,days:Array(7).fill(split.id)},to)) throw new Error('This session cannot move outside its cycle.')
   if (plannedSplit(state,to) || state.history.some(w=>w.date === to) || state.draft?.date === to || state.draft?.date === from || state.history.some(w=>w.date === from && w.status !== 'skipped')) throw new Error('A session already occupies one of those dates.')
   const move = {id,fromDate:from,date:to,splitId:split.id,cycleId:cycle.id,acceptedAt:new Date().toISOString()}
   ;(state.trainingMoves ||= []).push(move)

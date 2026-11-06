@@ -100,14 +100,17 @@ test('same-user token refresh retries failed cloud sync and sign-out affects onl
  await d.store.signOut();assert.equal(signOutScope,'local')
 })
 
-test('starting a fresh cycle preserves previous workouts, dates and program versions',async()=>{
+test('explicitly continuing a cycle preserves workouts, dates and its grouped history',async()=>{
  const d=device(),cycle={id:'old',name:'PPL',startDate:'2026-09-22',weeks:6,days:['pull','','push','','legs','',''],splits:[{id:'push',name:'Push',items:[]},{id:'pull',name:'Pull',items:[]},{id:'legs',name:'Legs',items:[]}],appliedAt:'2026-09-22T12:00:00Z'}
  d.store.state.cycles=[copy(cycle)];d.store.state.activeCycleId=cycle.id
  d.store.state.history=[{id:'saved',date:'2026-09-22',name:'Push',unit:'lb',exercises:[]}]
- d.store.restartCycle('2026-11-06')
+ d.store.continueCycle('2026-11-06')
  assert.equal(d.store.state.cycles.length,2);assert.deepEqual(d.store.state.cycles[0],cycle)
  assert.equal(d.store.activeCycle.startDate,'2026-11-06');assert.equal(d.store.activeCycle.previousCycleId,'old')
  assert.equal(d.store.scheduledSplitForDate('2026-09-22').name,'Push')
  assert.equal(d.store.scheduledSplitForDate('2026-11-08').name,'Pull')
  assert.equal(d.store.state.history[0].id,'saved')
+ assert.equal(d.store.activeCycle.cycleGroupId,'old')
+ assert.equal(d.store.scheduledSplitForDate('2026-11-03'),null)
+ assert.equal(d.store.scheduledSplitForDate('2026-12-20'),null)
 })
