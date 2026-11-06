@@ -7,9 +7,10 @@ const memory=()=>{const values=new Map();return {getItem:k=>values.get(k)??null,
 const snapshot=()=>({schemaVersion:3,unit:'lb',library:[],plan:{name:'PPL',startDate:'2026-09-20',weeks:6,days:[],splits:[]},cycles:[],activeCycleId:null,history:[],draft:null})
 const server={state:snapshot(),updated_at:'2026-10-13T20:00:00.000Z'}
 let sequence=0,beforeWrite=null,reads=0,writes=0
-const events={};const timers=[];const channels=[]
+const events={};const timers=[];const channels=[];const authCallbacks=[]
+let sessionError=null,signOutScope=null
 const client={
- auth:{getSession:async()=>({data:{session:{user:{id:'owner',email:'test@example.com'}}},error:null}),onAuthStateChange(){},},
+ auth:{getSession:async()=>({data:{session:{user:{id:'owner',email:'test@example.com'}}},error:sessionError}),onAuthStateChange(cb){authCallbacks.push(cb)},signOut:async options=>{signOutScope=options.scope;return {error:null}}},
  channel(){const channel={on(event,filter,callback){this.callback=callback;return this},subscribe(){return this}};channels.push(channel);return channel},removeChannel(){},
  from(){let fields=null,mode='read',expected=null;const request={
  select(){return request},eq(k,v){if(k==='updated_at')expected=v;return request},update(v){fields=v;mode='update';return request},insert(v){fields=v;mode='insert';return request},
@@ -68,4 +69,45 @@ test('store automatically merges laptop/phone writes, survives reload and recove
  assert.equal(legacy.store.syncStatus,'synced');assert.equal(legacy.storage.getItem(dirty),null)
  assert.ok(legacy.storage.getItem(key+':before-auto-merge'))
  assert.ok(events.online && events.focus && events.visibilitychange);assert.ok(reads>0)
+})
+
+
+test('startup session failure keeps cached workouts and recovers automatically online',async()=>{
+ const d=device();const cached=snapshot();cached.history=[{id:'saved',date:'2026-10-01',name:'Push',unit:'lb',exercises:[]}]
+ d.storage.setItem(key,JSON.stringify(cached));d.store.hydrateLocal()
+ sessionError={message:'Temporary network failure'}
+ const listeners=authCallbacks.length
+ await d.store.setSession()
+ assert.equal(d.store.authReady,true)
+ assert.equal(d.store.state.history[0].id,'saved')
+ assert.equal(authCallbacks.length,listeners+1)
+ assert.ok(events.online && events.focus && events.visibilitychange)
+ sessionError=null
+ await events.online()
+ assert.equal(d.store.userId,'owner');assert.equal(d.store.syncStatus,'synced')
+ await d.store.setSession();assert.equal(authCallbacks.length,listeners+1)
+})
+
+test('same-user token refresh retries failed cloud sync and sign-out affects only this device',async()=>{
+ const d=device();await d.store.setSession()
+ d.store.syncStatus='error'
+ const before=reads, queued=timers.length
+ authCallbacks.at(-1)('TOKEN_REFRESHED',{user:{id:'owner',email:'test@example.com'}})
+ for(const cb of timers.slice(queued))await cb()
+ // The callback defers work outside the auth lock.
+ await d.store.pullCloudOrSeed()
+ assert.ok(reads>before);assert.equal(d.store.syncStatus,'synced')
+ await d.store.signOut();assert.equal(signOutScope,'local')
+})
+
+test('starting a fresh cycle preserves previous workouts, dates and program versions',async()=>{
+ const d=device(),cycle={id:'old',name:'PPL',startDate:'2026-09-22',weeks:6,days:['pull','','push','','legs','',''],splits:[{id:'push',name:'Push',items:[]},{id:'pull',name:'Pull',items:[]},{id:'legs',name:'Legs',items:[]}],appliedAt:'2026-09-22T12:00:00Z'}
+ d.store.state.cycles=[copy(cycle)];d.store.state.activeCycleId=cycle.id
+ d.store.state.history=[{id:'saved',date:'2026-09-22',name:'Push',unit:'lb',exercises:[]}]
+ d.store.restartCycle('2026-11-06')
+ assert.equal(d.store.state.cycles.length,2);assert.deepEqual(d.store.state.cycles[0],cycle)
+ assert.equal(d.store.activeCycle.startDate,'2026-11-06');assert.equal(d.store.activeCycle.previousCycleId,'old')
+ assert.equal(d.store.scheduledSplitForDate('2026-09-22').name,'Push')
+ assert.equal(d.store.scheduledSplitForDate('2026-11-08').name,'Pull')
+ assert.equal(d.store.state.history[0].id,'saved')
 })

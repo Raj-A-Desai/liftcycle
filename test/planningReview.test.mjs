@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { emptyRhythm, entriesFor, normalizeRhythm, isDone } from '../src/rhythm.ts'
-import { acceptTrainingMove, undoTrainingMove, plannedSplit, deriveMomentum, planningSuggestions, moveIntention, undoIntentionMove } from '../src/planning.ts'
+import { acceptTrainingMove, undoTrainingMove, dayEntries, plannedSplit, deriveMomentum, planningSuggestions, moveIntention, undoIntentionMove } from '../src/planning.ts'
 import { buildWeeklyReviewInput, saveWeeklyReview, validateWeeklyReview } from '../src/weeklyReview.ts'
 const state = ()=>({schemaVersion:3,unit:'lb',library:[],plan:{},cycles:[{id:'cycle',name:'PPL',startDate:'2026-09-20',weeks:6,days:['','','pull','','pull','',''],splits:[{id:'pull',name:'Pull',items:[]}]}],activeCycleId:'cycle',history:[],draft:null,rhythm:emptyRhythm()})
 const review = ()=>({version:1,weekStart:'2026-09-27',weekEnd:'2026-10-03',generatedAt:'2026-10-04T03:00:00Z',recap:'One session recorded.',wins:['Logged training'],friction:[],trainingSummary:'One workout.',planningConsistency:'Limited observations.',momentum:'Building',patterns:[],nextWeekFocus:'Keep the next session manageable.',message:'Choose one useful step.',recommendations:['Plan the next session']})
@@ -47,4 +47,26 @@ test('moving skipped training does not double-count the weekly plan', async()=>{
  assert.equal(weekSignals(s,'2026-10-08').plannedWorkouts,2)
  acceptTrainingMove(s,'2026-10-06','2026-10-10','move')
  assert.equal(weekSignals(s,'2026-10-08').plannedWorkouts,2)
+})
+
+
+test('active weekly workouts remain on the daily schedule after cycle end',()=>{
+ const s=state(),before=JSON.stringify(s)
+ assert.equal(plannedSplit(s,'2026-11-03').name,'Pull')
+ assert.equal(plannedSplit(s,'2026-11-05').name,'Pull')
+ assert.equal(plannedSplit(s,'2026-11-06'),null)
+ assert.equal(dayEntries(s,'2026-11-03').filter(e=>e.kind==='workout').length,1)
+ assert.equal(JSON.stringify(s),before)
+ const move=acceptTrainingMove(s,'2026-11-03','2026-11-04','after-cycle')
+ assert.equal(plannedSplit(s,'2026-11-03'),null)
+ assert.equal(plannedSplit(s,'2026-11-04').name,'Pull')
+ undoTrainingMove(s,move.id)
+ assert.equal(plannedSplit(s,'2026-11-03').name,'Pull')
+})
+
+test('a new cycle supersedes the recurring routine without extending archived cycles',()=>{
+ const s=state();s.cycles.push({...s.cycles[0],id:'new',previousCycleId:'cycle',effectiveFrom:'2026-11-09',startDate:'2026-11-09',days:['','','','pull','','','']});s.activeCycleId='new'
+ assert.equal(plannedSplit(s,'2026-11-03'),null)
+ assert.equal(plannedSplit(s,'2026-11-10'),null)
+ assert.equal(plannedSplit(s,'2026-11-11').name,'Pull')
 })

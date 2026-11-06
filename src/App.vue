@@ -80,6 +80,7 @@ const editingExerciseId = ref<string | null>(null)
 const authEmail = ref('')
 const authPassword = ref('')
 const authSent = ref(false)
+const showSignIn = ref(false)
 const authError = ref('')
 const showPasswordSetup = ref(false)
 const newPassword = ref('')
@@ -430,17 +431,18 @@ onBeforeUnmount(() => {
       <div class="account-cluster">
         <div class="sync-pill" :class="store.syncStatus">
           <span class="dot"></span>
-          {{ store.userId ? store.syncStatus : 'Local only' }}
+          {{ !store.authReady ? 'Reconnecting…' : store.userId ? store.syncStatus : 'Saved on this device' }}
         </div>
+        <button v-if="store.authReady && !store.userId" class="ghost small" @click="showSignIn=!showSignIn">Connect sync</button>
         <button v-if="store.userId" class="ghost small" @click="showPasswordSetup=!showPasswordSetup; accountError=''; accountMessage=''">Password</button>
         <button v-if="store.userId" class="ghost small" @click="signOut()">Sign out</button>
       </div>
     </header>
 
-    <section v-if="cloudConfigured && !store.userId" class="cloud-card auth-card">
+    <section v-if="cloudConfigured && store.authReady && !store.userId && showSignIn" class="cloud-card auth-card">
       <div>
         <strong>Sign in to sync Homebase</strong>
-        <p>Use the same account on your phone and desktop. Password sign-in avoids email-link rate limits.</p>
+        <p>Connect once on each device to keep your workouts together. Homebase remembers your session; your saved plan stays available offline.</p>
       </div>
       <div class="auth-stack">
         <div class="auth-fields">

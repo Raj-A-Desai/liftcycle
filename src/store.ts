@@ -45,6 +45,7 @@ const uuid = () => newId()
 export const useLiftStore = defineStore('liftcycle', () => {
   const state = ref<LiftCycleState>(deepCopy(EMPTY))
   const hydrated = ref(false)
+  const authReady = ref(false)
   const userId = ref<string | null>(null)
   const userEmail = ref<string | null>(null)
   const syncStatus = ref<'local'|'syncing'|'synced'|'offline'|'error'>('local')
@@ -60,6 +61,8 @@ export const useLiftStore = defineStore('liftcycle', () => {
   let cloudBase: LiftCycleState | null = null
   let pulling: Promise<void> | null = null
   let lifecycleAttached = false
+  let authAttached = false
+  let restoringSession: Promise<void> | null = null
 
   const activeCycle = computed(() => state.value.cycles.find(c => c.id === state.value.activeCycleId) ?? null)
 
@@ -151,42 +154,75 @@ export const useLiftStore = defineStore('liftcycle', () => {
     }
   }
 
+  // Subscribe before restoring: an offline/expired-token startup must not leave
+  // this device unable to notice a later sign-in or token refresh.
   async function setSession() {
-    if (!supabase) return
-    const { data, error } = await supabase.auth.getSession()
-    if (error) { syncError.value = error.message; syncStatus.value = 'error'; return }
-    userId.value = data.session?.user.id ?? null
-    userEmail.value = data.session?.user.email ?? null
-    restoreCloudBase()
-    if (userId.value) await pullCloudOrSeed()
-    subscribeRealtime()
-    supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'INITIAL_SESSION') return
-      const nextId = session?.user.id ?? null
-      if (nextId === userId.value) return
-      window.clearTimeout(syncTimer)
-      unsubscribeRealtime?.()
-      cloudReady = false
-      userId.value = nextId
-      userEmail.value = session?.user.email ?? null
-      restoreCloudBase()
-      if (nextId) {
-        // Run outside the auth callback to avoid Supabase auth locking/deadlocks.
-        window.setTimeout(() => { void pullCloudOrSeed().then(subscribeRealtime) }, 0)
-      } else {
-        syncStatus.value = 'local'
-        syncError.value = ''
-      }
-    })
+    if (!authAttached) {
+      authAttached = true
+      supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'INITIAL_SESSION') return
+        const nextId = session?.user.id ?? null
+        const changed = nextId !== userId.value
+        if (changed) {
+          window.clearTimeout(syncTimer)
+          unsubscribeRealtime?.(); unsubscribeRealtime = null
+          cloudReady = false
+          userId.value = nextId
+          restoreCloudBase()
+        }
+        userEmail.value = session?.user.email ?? null
+        if (nextId && (changed || !cloudReady || syncStatus.value === 'error' || syncStatus.value === 'offline')) {
+          // Never await another Supabase call while its auth lock is held.
+          window.setTimeout(() => { void pullCloudOrSeed().then(subscribeRealtime) }, 0)
+        } else if (!nextId) {
+          syncStatus.value = 'local'
+          syncError.value = ''
+        }
+      })
+    }
     if (!lifecycleAttached) {
       lifecycleAttached = true
-      const refresh = () => { if (userId.value && navigator.onLine) void pullCloudOrSeed() }
+      const refresh = () => { if (navigator.onLine) return restoreSession() }
       window.addEventListener('online', refresh)
       window.addEventListener('focus', refresh)
       document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh() })
       window.addEventListener('offline', () => { if (userId.value) syncStatus.value = 'offline' })
       window.setInterval(() => { if (document.visibilityState === 'visible') refresh() }, 30000)
     }
+    await restoreSession()
+  }
+
+  async function restoreSession() {
+    if (restoringSession) return restoringSession
+    restoringSession = (async () => {
+      try {
+        const { data, error } = await supabase.auth.getSession()
+        if (error) throw error
+        const nextId = data.session?.user.id ?? null
+        if (nextId !== userId.value) {
+          window.clearTimeout(syncTimer)
+          unsubscribeRealtime?.(); unsubscribeRealtime = null
+          cloudReady = false
+          userId.value = nextId
+          restoreCloudBase()
+        }
+        userEmail.value = data.session?.user.email ?? null
+        if (nextId) {
+          await pullCloudOrSeed()
+          if (!unsubscribeRealtime) subscribeRealtime()
+        } else {
+          syncStatus.value = 'local'
+          syncError.value = ''
+        }
+      } catch (error: any) {
+        // Keep the local plan and unsynced edits available; retry on reconnect.
+        syncError.value = error?.message ?? 'Sync will retry when you reconnect.'
+        syncStatus.value = navigator.onLine ? 'error' : 'offline'
+      } finally {
+        authReady.value = true
+      }
+    })()
+    try { await restoringSession } finally { restoringSession = null }
   }
 
   async function pullCloudOrSeed() {
@@ -370,6 +406,19 @@ export const useLiftStore = defineStore('liftcycle', () => {
     state.value.activeCycleId = cycle.id
   }
 
+  function restartCycle(date = dateKey()) {
+    const previous = activeCycle.value
+    if (!previous) return
+    const cycle: Cycle = {
+      ...deepCopy(previous), id: uuid(), startDate: date,
+      appliedAt: new Date().toISOString(), previousCycleId: previous.id,
+      effectiveFrom: date,
+    }
+    state.value.cycles.push(cycle)
+    state.value.activeCycleId = cycle.id
+    state.value.plan = { ...deepCopy(state.value.plan), startDate: date }
+  }
+
   function cycleForDate(date: string): Cycle | null {
     let cycle: Cycle | null = activeCycle.value
     while (cycle?.previousCycleId && date < (cycle.effectiveFrom || cycle.startDate)) {
@@ -530,7 +579,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
   async function signOut() {
     if (localStorage.getItem(DIRTY_KEY)) throw new Error('You have unsynced Homebase changes. Sync or export a backup before signing out.')
     if (supabase) {
-      const { error } = await supabase.auth.signOut()
+      const { error } = await supabase.auth.signOut({ scope: 'local' })
       if (error) throw error
     }
     applyingCloud = true
@@ -541,7 +590,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
     localStorage.removeItem('homebase-rhythm-before-import')
   }
 
-  return { state, hydrated, userId, userEmail, syncStatus, syncError, activeCycle, hydrateLocal, setSession, pullCloudOrSeed, pushCloud, useThisDevice, updateActiveCycle,
-    addExercise, updateExercise, deleteExercise, addPlanItem, applyCycle, scheduledSplitForDate, suggestion, startWorkout, startFreeformWorkout, skipWorkoutDraft, skipScheduledWorkout, resumeSkippedWorkout, saveDraft, editWorkout, deleteWorkout,
+  return { state, hydrated, authReady, userId, userEmail, syncStatus, syncError, activeCycle, hydrateLocal, setSession, pullCloudOrSeed, pushCloud, useThisDevice, updateActiveCycle,
+    addExercise, updateExercise, deleteExercise, addPlanItem, applyCycle, restartCycle, scheduledSplitForDate, suggestion, startWorkout, startFreeformWorkout, skipWorkoutDraft, skipScheduledWorkout, resumeSkippedWorkout, saveDraft, editWorkout, deleteWorkout,
     muscleTotalsForWeek, saveReview, importState, exportState, signIn, signInWithPassword, setPassword, signOut }
 })

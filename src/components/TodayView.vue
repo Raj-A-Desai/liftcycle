@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useLiftStore } from '../store'
 import { primaryAttention } from '../attention'
-import { dayEntries, weekSignals } from '../planning'
+import { cycleOn, dayEntries, weekSignals } from '../planning'
 import { carryGoalsForward, dateKey, formatDate, formatHour, hourNow, isDone, shiftDay, weekFor } from '../rhythm'
 import MomentumPanel from './MomentumPanel.vue'
 import PlanAdjustments from './PlanAdjustments.vue'
@@ -23,6 +23,7 @@ const visibleEntries=computed(()=>entries.value.filter(e=>e.untimed || e.allDay 
 const earlier=computed(()=>entries.value.filter(e=>!e.untimed && !e.allDay && e.endAt<=hour.value && !isDone(store.state.rhythm!,today.value,e)).length)
 const week=computed(()=>weekSignals(store.state,today.value))
 const training=computed(()=>entries.value.find(e=>e.kind==='workout'))
+const continuingCycle=computed(()=>{const cycle=cycleOn(store.state,today.value);return cycle && today.value>=shiftDay(cycle.startDate,cycle.weeks*7) ? cycle : null})
 const guide=computed(()=>(store.state.reviews || []).filter(r=>r.weekEnd<today.value).sort((a,b)=>b.weekStart.localeCompare(a.weekStart))[0])
 const capture=ref<InstanceType<typeof IntentionCapture>|null>(null)
 function toggleGoal(id?:string,text?:string) {
@@ -58,7 +59,7 @@ function toggleEntry(id: string) {
         </section>
         <section v-if="week.goals.length" class="quiet-section focus-section"><div class="section-title-row"><div><div class="eyebrow">FOCUS</div><h2>Your weekly priorities</h2></div><span class="muted">{{ week.goalsDone }} / {{ week.goals.length }}</span></div><div v-for="goal in week.goals.slice(0,5)" :key="goal.id||goal.text" class="home-goal" :class="{done:goal.done}"><button class="rhythm-check" :class="{checked:goal.done}" :aria-pressed="goal.done" :aria-label="(goal.done?'Reopen ':'Complete ')+goal.text" @click="toggleGoal(goal.id,goal.text)">{{ goal.done?'✓':'' }}</button><span>{{ goal.text }}</span></div><button v-if="!week.goals.length" class="text-btn" @click="emit('rhythm',today)">Choose this week’s priorities →</button></section>
       </div>
-      <aside class="today-context"><section v-if="training && !(attention.kind==='draft' || attention.kind==='entry' && attention.entry.kind==='workout')" class="quiet-section training-preview"><div class="eyebrow">TRAINING</div><h2>{{ training?.workout?.name || store.scheduledSplitForDate(today)?.name || 'Room to recover' }}</h2><p>{{ training ? training.status==='completed'?'Today’s session is saved.':training.status==='skipped'?'Today’s session was skipped.':'One session, one exercise at a time.' : 'No workout scheduled today.' }}</p><button class="text-btn" @click="training?emit('workout',today,training.workout?.id):emit('training')">{{ training?.status==='completed'?'View session':training?'Open workout →':'View training week →' }}</button></section><MomentumPanel :anchor="today" />
+      <aside class="today-context"><section v-if="continuingCycle" class="quiet-section training-preview"><div class="eyebrow">BACK TO YOUR ROUTINE</div><h2>{{ continuingCycle.name }}</h2><p>Your cycle has ended, but your weekly workouts are still on the schedule. Keep going, or begin a fresh {{ continuingCycle.weeks }}-week cycle.</p><button class="primary" @click="store.restartCycle(today)">Start fresh cycle today</button><button class="text-btn" @click="emit('training')">View training →</button></section><section v-if="training && !(attention.kind==='draft' || attention.kind==='entry' && attention.entry.kind==='workout')" class="quiet-section training-preview"><div class="eyebrow">TRAINING</div><h2>{{ training?.workout?.name || store.scheduledSplitForDate(today)?.name || 'Room to recover' }}</h2><p>{{ training ? training.status==='completed'?'Today’s session is saved.':training.status==='skipped'?'Today’s session was skipped.':'One session, one exercise at a time.' : 'No workout scheduled today.' }}</p><button class="text-btn" @click="training?emit('workout',today,training.workout?.id):emit('training')">{{ training?.status==='completed'?'View session':training?'Open workout →':'View training week →' }}</button></section><MomentumPanel :anchor="today" />
         <section v-if="guide" class="quiet-section guide-preview"><div class="eyebrow">FROM YOUR GUIDE · {{ formatDate(guide.weekEnd,{month:'short',day:'numeric'}) }}</div><h2>{{ guide.nextWeekFocus }}</h2><p>{{ guide.message }}</p><button class="text-btn" @click="emit('guide')">Read reflection →</button></section>
         <section v-if="hour>=18 && tomorrow" class="quiet-section tomorrow-preview"><div class="eyebrow">TOMORROW</div><h2>{{ tomorrow.title }}</h2><p>{{ tomorrow.allDay?'All day':formatHour(tomorrow.at) }} · {{ tomorrow.intent==='fixed'?'Fixed commitment':'Planned session' }}</p><button class="text-btn" @click="emit('rhythm',shiftDay(today,1))">Look ahead →</button></section>
       </aside>
