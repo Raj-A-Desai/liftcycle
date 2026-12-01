@@ -6,6 +6,8 @@ import RhythmView from './components/RhythmView.vue'
 import TodayView from './components/TodayView.vue'
 import GuideView from './components/GuideView.vue'
 import TrainingHome from './components/TrainingHome.vue'
+import WorkoutReminders from './components/WorkoutReminders.vue'
+import { removeReminders } from './workoutReminders'
 import ExerciseContext from './components/ExerciseContext.vue'
 import SetReference from './components/SetReference.vue'
 import { freshSet, previousWarmups } from './sessionTemplate'
@@ -342,7 +344,7 @@ function updateGoal(value: number) {
   store.state.settings ??= { weeklyWorkoutGoal: 3, defaultMuscleTarget: 3, muscleTargets: {} }
   store.state.settings.weeklyWorkoutGoal = Math.max(1, Math.min(7, Math.round(value || 3)))
 }
-async function signOut() { try { await store.signOut() } catch (e:any) { toastError.value=e?.message ?? 'Could not sign out.' } }
+async function signOut() { try { await removeReminders(); await store.signOut() } catch (e:any) { toastError.value=e?.message ?? 'Could not sign out.' } }
 
 const activeCycleLabel = computed(() => store.activeCycle ? `${store.activeCycle.name} · ${store.activeCycle.weeks} weeks` : 'No active cycle')
 
@@ -419,6 +421,50 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus',refreshCalendarsWhenReady)
   document.removeEventListener('visibilitychange',refreshCalendarsWhenReady)
 })
+
+// Keep notification intent through sign-in and the first cloud refresh.
+const launchParams = new URLSearchParams(window.location.search)
+const notificationWorkout = ref<{ date: string; owner: string } | null>(
+  launchParams.has('workout') ? { date: launchParams.get('workout')!, owner: launchParams.get('owner') || '' } : null
+)
+function openNotificationWorkout() {
+  const request = notificationWorkout.value
+  if (!request || !store.hydrated || !store.authReady || store.syncStatus !== 'synced') return
+  notificationWorkout.value = null
+  const url = new URL(window.location.href)
+  url.searchParams.delete('workout')
+  url.searchParams.delete('owner')
+  window.history.replaceState(null, '', url)
+  section.value = 'training'
+  tab.value = 'train'
+  if (request.owner !== store.userId || !/^\d{4}-\d{2}-\d{2}$/.test(request.date)) return
+  const history = store.state.history.find(w => w.date === request.date && w.kind !== 'freeform')
+  if (history?.status === 'skipped') {
+    toastError.value = 'This workout has already been skipped.'
+    return
+  }
+  const draft = [store.state.draft, ...(store.state.pausedDrafts || [])].find(w => w?.date === request.date && w.kind !== 'freeform')
+  if (!history && !draft && !store.scheduledSplitForDate(request.date)) {
+    toastError.value = 'Your schedule has changed. Choose a workout from Training.'
+    return
+  }
+  openFromRhythm(request.date, history?.id || draft?.id)
+}
+function receiveWorkoutNotification(event: MessageEvent) {
+  if (event.data?.type !== 'homebase-workout') return
+  section.value = 'training'
+  tab.value = 'train'
+  if (!event.data.date) return
+  notificationWorkout.value = { date: event.data.date, owner: event.data.owner }
+  // Refresh before acting on a notification delivered while another device was active.
+  void store.pullCloudOrSeed().then(openNotificationWorkout).catch(() => {
+    toastError.value = 'Connect to the internet to open this workout reminder.'
+  })
+}
+watch([() => store.hydrated, () => store.authReady, () => store.syncStatus], openNotificationWorkout)
+onMounted(() => navigator.serviceWorker?.addEventListener('message', receiveWorkoutNotification))
+onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', receiveWorkoutNotification))
+
 </script>
 
 <template>
@@ -492,6 +538,7 @@ onBeforeUnmount(() => {
     <nav v-if="section==='training' && ['cycle','schedule','exercises'].includes(tab)" class="program-navigation" aria-label="Program tools"><button class="text-btn" :aria-current="tab==='cycle'?'page':undefined" @click="tab='cycle'">Plan & cycle</button><button class="text-btn" :aria-current="tab==='schedule'?'page':undefined" @click="tab='schedule'">Training week</button><button class="text-btn" :aria-current="tab==='exercises'?'page':undefined" @click="tab='exercises'">Exercise library</button><button class="text-btn" @click="tab='progress'">Muscle targets</button></nav>
 
     <main v-if="section==='training'">
+      <WorkoutReminders v-if="tab==='train'" />
       <TrainingHome v-if="tab==='train'" @workout="openFromRhythm" @manage="tab='cycle'" @schedule="tab='schedule'" @history="tab='history'" @freeform="startFreeformWorkout" @new-cycle="store.state.plan.startDate=dateKey();tab='cycle'" />
       <section v-else-if="tab==='schedule'" class="page">
         <div class="section-head">

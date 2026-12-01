@@ -1,0 +1,3 @@
+# The function validates signed-in users or the private scheduler token itself.
+[functions.workout-reminders]
+verify_jwt = false
