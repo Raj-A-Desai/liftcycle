@@ -26,12 +26,36 @@ const client={
 }
 globalThis.__syncTestClient=client
 const bundled=await build({entryPoints:['test/fixtures/storeSyncHarness.ts'],bundle:true,platform:'node',format:'esm',write:false,plugins:[{name:'fake-cloud',setup(b){b.onResolve({filter:/^\.\/supabase$/},()=>({path:'mock',namespace:'sync'}));b.onLoad({filter:/.*/,namespace:'sync'},()=>({contents:'export const supabase=globalThis.__syncTestClient'}))}}]})
-const {useLiftStore,createPinia,setActivePinia}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'))
+const {useLiftStore,createPinia,setActivePinia,otherDeviceLink}=await import('data:text/javascript;base64,'+Buffer.from(bundled.outputFiles[0].text).toString('base64'))
 globalThis.window={clearTimeout(){},setTimeout:cb=>{timers.push(cb);return timers.length},setInterval(){},addEventListener:(event,cb)=>{events[event]=cb}}
 globalThis.document={visibilityState:'visible',addEventListener:(event,cb)=>{events[event]=cb}}
 Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true})
 const device=()=>{const storage=memory();globalThis.localStorage=storage;setActivePinia(createPinia());const store=useLiftStore();store.hydrateLocal();return {store,storage}}
 const use=d=>{globalThis.localStorage=d.storage;return d.store}
+
+test('phone invites and recovery from the protected bookmark use the public Homebase address', async t => {
+  const publicOrigin = 'https://homebase-six-eta.vercel.app'
+  const desktop = device()
+  window.location = { origin: 'https://homebase-radesais-projects.vercel.app' }
+  t.after(() => { delete window.location; delete client.auth.signInWithOtp })
+  t.mock.method(client.auth, 'getSession', async () => ({ data: { session: { access_token: 'test-session' } } }))
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/api/device-link')
+    assert.equal(options.headers.Authorization, 'Bearer test-session')
+    return Response.json({ ticket: 'test/invite=' })
+  })
+  client.auth.signInWithOtp = async ({ options }) => {
+    assert.equal(options.emailRedirectTo, publicOrigin)
+    assert.equal(options.shouldCreateUser, false)
+    return { error: null }
+  }
+  const link = new URL(await otherDeviceLink())
+  assert.equal(link.origin, publicOrigin)
+  assert.equal(new URLSearchParams(link.hash.slice(1)).get('homebase-device'), 'test/invite=')
+  await desktop.store.signIn('owner@example.test')
+  window.location.origin = 'http://localhost:5173'
+  assert.equal(new URL(await otherDeviceLink()).origin, window.location.origin)
+})
 
 test('store automatically merges laptop/phone writes, survives reload and recovers legacy conflicts',async()=>{
  const laptop=device();await use(laptop).setSession()

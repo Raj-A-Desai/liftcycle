@@ -1,5 +1,12 @@
 import { supabase } from './supabase'
 
+export function accountLinkOrigin(origin = window.location.origin) {
+  // Vercel protects the team alias even when the public production site is open.
+  return origin === 'https://homebase-radesais-projects.vercel.app'
+    ? 'https://homebase-six-eta.vercel.app'
+    : origin
+}
+
 export function captureDeviceLink() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get('homebase-device')
   if (!ticket) return
@@ -21,5 +28,5 @@ export async function otherDeviceLink() {
   const response = await fetch('/api/device-link', {method:'POST', headers:{Authorization:'Bearer '+data.session.access_token}})
   if (!response.ok) throw Error('Could not create a device link. Please try again.')
   const {ticket} = await response.json()
-  return location.origin + '/#homebase-device=' + encodeURIComponent(ticket)
+  return accountLinkOrigin() + '/#homebase-device=' + encodeURIComponent(ticket)
 }

@@ -7,6 +7,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import type { LiftCycleState, Exercise, Workout, Cycle, PlanItem, LoggedExercise, Split } from './types'
 import { supabase } from './supabase'
+import { accountLinkOrigin } from './deviceAccess'
 import { emptyRhythm, normalizeRhythm, dateKey } from './rhythm'
 import { plannedSplit } from './planning'
 import { cycleGroupId } from './cycleHistory'
@@ -581,7 +582,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
     const { error } = await supabase.auth.signInWithOtp({
       email,
       options: {
-        emailRedirectTo: window.location.origin,
+        emailRedirectTo: accountLinkOrigin(),
         shouldCreateUser: false,
       },
     })
