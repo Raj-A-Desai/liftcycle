@@ -12,7 +12,5 @@ const assets = bundleText('dist')
 if (!assets.includes('xzeshoksqfmxehrwijqo.supabase.co')) {
   throw new Error('The production bundle has no configured LiftCycle Supabase URL.')
 }
-if (!assets.includes('Sign in to sync Homebase')) {
-  throw new Error('The production bundle is missing the sign-in UI.')
-}
-console.log('Cloud configuration and sign-in UI are included in the production bundle.')
+if (!assets.includes('Link another device') || assets.includes('Sign in to sync Homebase')) throw Error('Unexpected device sync UI')
+console.log('Private sync and device linking verified.')

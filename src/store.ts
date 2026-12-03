@@ -1,10 +1,11 @@
 import { newId } from './id'
+import { isBikeRide } from './bike'
 import { mergeCloudState } from './cloudMerge'
 import { sessionSets } from './sessionTemplate'
-import { activateWorkoutDraft, completeWorkout, findWorkoutDraft, resolveSkippedDraft } from './workoutDrafts'
+import { activateWorkoutDraft, completeWorkout, findWorkoutDraft, resolveSkippedDraft, workoutDrafts } from './workoutDrafts'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import type { LiftCycleState, Exercise, Workout, Cycle, PlanItem, LoggedExercise } from './types'
+import type { LiftCycleState, Exercise, Workout, Cycle, PlanItem, LoggedExercise, Split } from './types'
 import { supabase } from './supabase'
 import { emptyRhythm, normalizeRhythm, dateKey } from './rhythm'
 import { plannedSplit } from './planning'
@@ -17,6 +18,7 @@ const DIRTY_KEY = `${LOCAL_KEY}:unsynced`
 const BASE_KEY = `${LOCAL_KEY}:cloud-base`
 const EMPTY: LiftCycleState = {
   schemaVersion: 3,
+  bikeRides: [],
   rhythm: emptyRhythm(),
   reviews: [], trainingMoves: [], dismissedSuggestions: [],
   unit: 'lb',
@@ -71,6 +73,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
     const merged = { ...deepCopy(EMPTY), ...raw }
     merged.schemaVersion = 3
     merged.rhythm = normalizeRhythm(raw?.rhythm)
+    merged.bikeRides = Array.isArray(raw?.bikeRides) ? raw.bikeRides.filter(isBikeRide) : []
     merged.reviews = Array.isArray(raw?.reviews) ? raw.reviews.filter((r: unknown)=>{try {validateWeeklyReview(r);return true} catch {return false}}) : []
     merged.trainingMoves = Array.isArray(raw?.trainingMoves) ? raw.trainingMoves : []
     merged.dismissedSuggestions = Array.isArray(raw?.dismissedSuggestions) ? raw.dismissedSuggestions : []
@@ -433,6 +436,12 @@ export const useLiftStore = defineStore('liftcycle', () => {
 
   function scheduledSplitForDate(date: string) { return plannedSplit(state.value,date) }
 
+  function workoutSplitsForDate(date: string): Split[] {
+    const scheduled = scheduledSplitForDate(date)
+    const candidates = [...(scheduled ? [scheduled] : []), ...(cycleForDate(date)?.splits ?? []), ...state.value.plan.splits]
+    return candidates.filter((split, index) => candidates.findIndex(other => other.id === split.id) === index)
+  }
+
   function suggestion(exerciseId: string, equipment?: string, variation?: string, date = dateKey(), excludeId?: string) {
     const ex = state.value.library.find(e => e.id === exerciseId)
     if (!ex) return null
@@ -442,17 +451,18 @@ export const useLiftStore = defineStore('liftcycle', () => {
   function saveReview(raw: unknown) { return saveWeeklyReview(state.value,raw) }
 
   function startWorkout(date: string, splitId?: string) {
-    const split = splitId
-      ? (cycleForDate(date)?.splits.find(s => s.id === splitId) ?? state.value.plan.splits.find(s => s.id === splitId))
-      : scheduledSplitForDate(date)
+    const scheduled = scheduledSplitForDate(date)
+    const split = splitId ? workoutSplitsForDate(date).find(s => s.id === splitId) : scheduled
+    if (!split) return startFreeformWorkout(date)
     const existing = findWorkoutDraft(state.value, date, split)
     if (existing) return activateWorkoutDraft(state.value, existing)
     const sessionCycle = cycleForDate(date)
     const workout: Workout = {
-      id: uuid(), date, splitId: split?.id, name: split?.name ?? 'Workout', notes: '', unit: state.value.unit, status: 'completed',
+      id: uuid(), date, splitId: split.id, name: split.name, notes: '', unit: state.value.unit, status: 'completed',
       cycleId: sessionCycle?.id, cycleName: sessionCycle?.name,
-      scheduledId: sessionCycle ? `${sessionCycle.id}:${date}` : undefined,
-      exercises: (split?.items ?? []).map(item => {
+      scheduledId: sessionCycle && scheduled?.id === split.id ? `${sessionCycle.id}:${date}` : undefined,
+      ...(scheduled?.id !== split.id ? { kind: 'freeform' as const } : {}),
+      exercises: (split?.items ?? []).filter(item => state.value.library.some(ex => ex.id === item.exerciseId)).map(item => {
         const ex = state.value.library.find(e => e.id === item.exerciseId)!
         const equipment = item.equipment ?? ex.equipment
         const sug = suggestion(ex.id, equipment, ex.variation, date)
@@ -471,7 +481,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
   // Freeform workouts are independent of cycle and scheduled sessions.
   function startFreeformWorkout(date: string) {
     const existing = [state.value.draft, ...(state.value.pausedDrafts ?? [])]
-      .find(w => w?.date === date && w.kind === 'freeform')
+      .find(w => w?.date === date && w.kind === 'freeform' && !w.splitId)
     if (existing) return activateWorkoutDraft(state.value, existing)
     const workout: Workout = {
       id: uuid(), date, kind: 'freeform', name: 'Freeform workout',
@@ -485,14 +495,14 @@ export const useLiftStore = defineStore('liftcycle', () => {
   }
 
   function skipScheduledWorkout(date: string) {
-    const draft = [state.value.draft, ...(state.value.pausedDrafts ?? [])].find(w => w?.date === date)
+    const draft = workoutDrafts(state.value).find(w => w.date === date && w.kind !== 'freeform')
     if (draft) { skipWorkoutDraft(draft.id); return }
-    if (state.value.history.some(w => w.date === date)) return
+    if (state.value.history.some(w => w.date === date && w.kind !== 'freeform')) return
     const split = scheduledSplitForDate(date)
     if (!split) return
     const cycle = cycleForDate(date)
     state.value.history.push({
-      id: uuid(), date, name: split.name, notes: '', unit: state.value.unit, status: 'skipped',
+      id: uuid(), date, splitId: split.id, name: split.name, notes: '', unit: state.value.unit, status: 'skipped',
       cycleId: cycle?.id, cycleName: cycle?.name,
       scheduledId: cycle ? `${cycle.id}:${date}` : undefined,
       exercises: [],
@@ -504,7 +514,17 @@ export const useLiftStore = defineStore('liftcycle', () => {
     if (!skipped) return null
     const date = skipped.date
     state.value.history = state.value.history.filter(w => w.id !== id)
-    return startWorkout(date)
+    if (skipped.kind === 'freeform' || skipped.exercises.length) {
+      const restored = deepCopy(skipped)
+      restored.status = 'completed'
+      for (const exercise of restored.exercises) {
+        delete exercise.endedAt
+        delete exercise.skipReason
+        for (const set of exercise.sets) set.skipped = false
+      }
+      return activateWorkoutDraft(state.value, restored)
+    }
+    return startWorkout(date, skipped.splitId)
   }
 
   function saveDraft() {
@@ -568,18 +588,6 @@ export const useLiftStore = defineStore('liftcycle', () => {
     if (error) throw error
   }
 
-  async function signInWithPassword(email: string, password: string) {
-    if (!supabase) throw new Error('Cloud sync is not configured')
-    const { error } = await supabase.auth.signInWithPassword({ email, password })
-    if (error) throw error
-  }
-
-  async function setPassword(password: string) {
-    if (!supabase || !userId.value) throw new Error('Sign in before setting a password.')
-    const { error } = await supabase.auth.updateUser({ password })
-    if (error) throw error
-  }
-
   async function signOut() {
     if (localStorage.getItem(DIRTY_KEY)) throw new Error('You have unsynced Homebase changes. Sync or export a backup before signing out.')
     if (supabase) {
@@ -595,6 +603,6 @@ export const useLiftStore = defineStore('liftcycle', () => {
   }
 
   return { state, hydrated, authReady, userId, userEmail, syncStatus, syncError, activeCycle, hydrateLocal, setSession, pullCloudOrSeed, pushCloud, useThisDevice, updateActiveCycle,
-    addExercise, updateExercise, deleteExercise, addPlanItem, applyCycle, continueCycle, scheduledSplitForDate, suggestion, startWorkout, startFreeformWorkout, skipWorkoutDraft, skipScheduledWorkout, resumeSkippedWorkout, saveDraft, editWorkout, deleteWorkout,
-    muscleTotalsForWeek, saveReview, importState, exportState, signIn, signInWithPassword, setPassword, signOut }
+    addExercise, updateExercise, deleteExercise, addPlanItem, applyCycle, continueCycle, scheduledSplitForDate, workoutSplitsForDate, suggestion, startWorkout, startFreeformWorkout, skipWorkoutDraft, skipScheduledWorkout, resumeSkippedWorkout, saveDraft, editWorkout, deleteWorkout,
+    muscleTotalsForWeek, saveReview, importState, exportState, signIn, signOut }
 })

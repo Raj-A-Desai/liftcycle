@@ -55,7 +55,15 @@ export interface Workout {
   scheduledId?: string
   exercises: LoggedExercise[]
 }
+export interface BikeRide {
+  id: string
+  date: string
+  miles: number
+  durationSeconds: number
+}
+
 export interface LiftCycleState {
+  bikeRides: BikeRide[]
   rhythm?: RhythmState
   reviews?: WeeklyReview[]
   trainingMoves?: TrainingMove[]

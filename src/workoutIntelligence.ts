@@ -1,7 +1,7 @@
 import type { Exercise, LoggedExercise, LoggedSet, Workout } from './types.ts'
 
 type Setup = Pick<LoggedExercise, 'equipment' | 'variation'> & Partial<Pick<LoggedExercise, 'loadMode' | 'loadBasis' | 'unilateral'>>
-const key = (s: string) => s.trim().toLocaleLowerCase()
+const key = (s?: string) => (s ?? '').trim().toLocaleLowerCase()
 export function exerciseHistory(history: Workout[], exercise: Setup & Pick<LoggedExercise, 'exerciseId'>, beforeDate: string, excludeId?: string) {
   return history.filter(w => w.id !== excludeId && w.date <= beforeDate && w.status !== 'skipped')
     .sort((a, b) => b.date.localeCompare(a.date))
@@ -10,6 +10,18 @@ export function exerciseHistory(history: Workout[], exercise: Setup & Pick<Logge
       comparable: key(e.equipment) === key(exercise.equipment) && key(e.variation) === key(exercise.variation) && (['loadMode','loadBasis','unilateral'] as const).every(field=>exercise[field]===undefined || e[field]===exercise[field]),
     })))
 }
+export function recentExerciseSetups(history: Workout[], exercise: LoggedExercise, date: string, excludeId: string) {
+  const setups = new Map<string, Pick<LoggedExercise, 'equipment' | 'variation'>>()
+  for (const session of exerciseHistory(history, exercise, date, excludeId)) {
+    const equipment = (session.exercise.equipment ?? '').trim()
+    const variation = (session.exercise.variation ?? '').trim()
+    if ((!equipment && !variation) || !session.exercise.sets.some(set => set.done && !set.skipped)) continue
+    const id = JSON.stringify([key(equipment), key(variation)])
+    if (!setups.has(id)) setups.set(id, { equipment, variation })
+  }
+  return [...setups.values()]
+}
+
 export function progression(exercise: Exercise, history: Workout[], setup: Setup, unit: string, date: string, excludeId?: string) {
   const sessions = exerciseHistory(history, { ...setup, exerciseId: exercise.id }, date, excludeId)
   const previous = sessions.find(s => s.comparable && s.workout.unit === unit && s.exercise.sets.some(x => x.done && !x.warmup && !x.skipped))

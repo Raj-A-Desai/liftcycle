@@ -7,16 +7,18 @@ import TodayView from './components/TodayView.vue'
 import GuideView from './components/GuideView.vue'
 import TrainingHome from './components/TrainingHome.vue'
 import WorkoutReminders from './components/WorkoutReminders.vue'
-import { removeReminders } from './workoutReminders'
+import DeviceLink from './components/DeviceLink.vue'
+import { openDeviceLink } from './deviceAccess'
+import ExerciseOptions from './components/ExerciseOptions.vue'
+import WorkoutWeight from './components/WorkoutWeight.vue'
 import ExerciseContext from './components/ExerciseContext.vue'
 import SetReference from './components/SetReference.vue'
-import { freshSet, previousWarmups } from './sessionTemplate'
+import { freshSet, previousWarmups, changeSetWeight } from './sessionTemplate'
 import { exerciseSetProgress, skipRemainingSets, undoSkipRemaining, workoutProgress } from './workoutIntelligence'
 import type { SkipUndo } from './workoutIntelligence'
 import HomebaseBrand from './components/HomebaseBrand.vue'
 import AmbientAtmosphere from './components/AmbientAtmosphere.vue'
 import { dateKey, formatDate } from './rhythm'
-import { cloudConfigured } from './supabase'
 import { refreshHomebaseCalendars } from './calendarSync'
 import type { Exercise, LoggedSet, PlanItem } from './types'
 import { MUSCLE_GROUPS, consistencyStats, muscleRows } from './metrics'
@@ -53,6 +55,21 @@ const activeWorkout = computed(() => viewedWorkoutId.value
   ? store.state.history.find(w => w.id === viewedWorkoutId.value) ?? null
   : store.state.draft)
 const isViewingCompleted = computed(() => viewedWorkoutId.value !== null)
+const exerciseOptionsId = ref<string | null>(null)
+const weightIncrements = [0.5, 2.5, 5]
+const selectedWeightStep = ref<number | null>(null)
+const weightStep = computed(() => selectedWeightStep.value ?? (activeWorkout.value?.unit === 'kg' ? 2.5 : 5))
+
+function closeExerciseOptions(id: string) {
+  const trigger = document.getElementById('exercise-options-trigger-'+id)
+  trigger?.focus({ preventScroll: true })
+  exerciseOptionsId.value = null
+}
+watch(loggerOpen, () => {
+  exerciseOptionsId.value = null
+  selectedWeightStep.value = null
+})
+
 function readRoute() {
   const parts = window.location.hash.replace('#/','').split('/')
   section.value = ['rhythm','training','guide'].includes(parts[0] || '') ? parts[0] as typeof section.value : 'today'
@@ -68,29 +85,33 @@ function openFromRhythm(date: string, id?: string) {
   currentExercise.value=-1
   viewedWorkoutId.value=null
   const pending=[store.state.draft, ...(store.state.pausedDrafts ?? [])].find(w=>w?.id===id)
-  const history=store.state.history.find(w=>id ? w.id===id : w.date===date && w.status!=='skipped' && w.kind!=='freeform')
+  const history=store.state.history.find(w=>w.id===id)
   if(pending)store.editWorkout(pending.id)
   else if(history?.status==='skipped')store.resumeSkippedWorkout(history.id)
   else if(history)viewedWorkoutId.value=history.id
-  else startFor(date)
+  else { startFor(date); return }
   loggerOpen.value=true
 }
 // Restoring a local or synced draft should never interrupt the landing page.
 watch(()=>store.state.draft?.id,id=>{if(!id)loggerOpen.value=false})
 const showExerciseForm = ref(false)
 const editingExerciseId = ref<string | null>(null)
-const authEmail = ref('')
-const authPassword = ref('')
-const authSent = ref(false)
-const showSignIn = ref(false)
-const authError = ref('')
-const showPasswordSetup = ref(false)
-const newPassword = ref('')
-const accountMessage = ref('')
-const accountError = ref('')
 const toastError = ref('')
 const weekAnchor = ref(new Date())
 const selectedDate = ref(dateKey())
+const plannerView = ref<InstanceType<typeof RhythmView> | null>(null)
+async function openRideLog() {
+  selectedDate.value = dateKey()
+  section.value = 'rhythm'
+  await nextTick()
+  await plannerView.value?.openBikeLog()
+}
+async function openBikeTrends() {
+  section.value = 'training'
+  tab.value = 'train'
+  await nextTick()
+  document.getElementById('bike-trends')?.focus()
+}
 const importInput = ref<HTMLInputElement | null>(null)
 watch(selectedDate,value=>{weekAnchor.value=new Date(value+'T12:00:00')})
 
@@ -139,15 +160,21 @@ function moveWeek(n: number) { const d = new Date(weekAnchor.value); d.setDate(d
 function workoutForDate(date: string) { return store.state.history.find(w => w.date === date && w.kind !== 'freeform') }
 function scheduledName(date: string) { return workoutForDate(date)?.name ?? store.scheduledSplitForDate(date)?.name ?? 'Rest' }
 
+const chooser = ref<HTMLDialogElement|null>(null)
+const chooserDate = ref(dateKey())
 function startFor(date: string) {
-  selectedDate.value = date
-  viewedWorkoutId.value=null
-  currentExercise.value=-1
-  const split = store.scheduledSplitForDate(date)
-  store.startWorkout(date, split?.id)
-  loggerOpen.value=true
+  chooserDate.value = date
+  chooser.value?.showModal()
 }
-
+const choices = computed(() => chooserDate.value ? store.workoutSplitsForDate(chooserDate.value) : [])
+function chooseSplit(id: string) {
+  selectedDate.value = chooserDate.value
+  chooser.value?.close()
+  viewedWorkoutId.value = null
+  currentExercise.value = -1
+  store.startWorkout(selectedDate.value, id)
+  loggerOpen.value = true
+}
 function startFreeformWorkout(date = dateKey()) {
   selectedDate.value=date
   viewedWorkoutId.value=null
@@ -277,57 +304,11 @@ function addExerciseToDraft(exerciseId: string) {
   quickMuscle.value=''
 }
 
-async function signInWithPassword() {
-  authError.value = ''
-  if (!authEmail.value.trim() || !authPassword.value) {
-    authError.value = 'Enter your email and password.'
-    return
-  }
-  try {
-    await store.signInWithPassword(authEmail.value.trim(), authPassword.value)
-    authPassword.value = ''
-  } catch (e:any) {
-    authError.value = e?.message ?? 'Could not sign in.'
-  }
-}
-
-async function sendMagicLink() {
-  authError.value = ''
-  authSent.value = false
-  try {
-    await store.signIn(authEmail.value.trim())
-    authSent.value = true
-  } catch (e:any) {
-    const message = e?.message ?? 'Could not send sign-in link.'
-    authError.value = /rate limit/i.test(message)
-      ? 'Email sign-in is temporarily rate limited. Use your password instead, or try the magic link later.'
-      : message
-  }
-}
-
-async function saveAccountPassword() {
-  accountError.value = ''
-  accountMessage.value = ''
-  if (newPassword.value.length < 8) {
-    accountError.value = 'Use at least 8 characters.'
-    return
-  }
-  try {
-    await store.setPassword(newPassword.value)
-    newPassword.value = ''
-    showPasswordSetup.value = false
-    accountMessage.value = 'Password saved. You can now sign in on your phone with email + password.'
-    window.setTimeout(() => { accountMessage.value = '' }, 6000)
-  } catch (e:any) {
-    accountError.value = e?.message ?? 'Could not update password.'
-  }
-}
-
 async function importJson(ev: Event) {
   const file = (ev.target as HTMLInputElement).files?.[0]; if (!file) return
   try {
     const raw = JSON.parse(await file.text())
-    if (store.userId && !window.confirm('Import this backup and replace the cloud data for your account? Export your current data first if needed.')) return
+    if (store.userId && !window.confirm('Import this backup and replace your synced Homebase data? Export your current data first if needed.')) return
     await store.importState(raw, true)
   } catch (e:any) { alert(e?.message ?? 'Could not import that file.') }
   ;(ev.target as HTMLInputElement).value = ''
@@ -344,7 +325,6 @@ function updateGoal(value: number) {
   store.state.settings ??= { weeklyWorkoutGoal: 3, defaultMuscleTarget: 3, muscleTargets: {} }
   store.state.settings.weeklyWorkoutGoal = Math.max(1, Math.min(7, Math.round(value || 3)))
 }
-async function signOut() { try { await removeReminders(); await store.signOut() } catch (e:any) { toastError.value=e?.message ?? 'Could not sign out.' } }
 
 const activeCycleLabel = computed(() => store.activeCycle ? `${store.activeCycle.name} · ${store.activeCycle.weeks} weeks` : 'No active cycle')
 
@@ -367,6 +347,7 @@ const exerciseSegments = computed(() => activeWorkout.value?.exercises.map(ex =>
   id: ex.id, name: ex.name, ...exerciseSetProgress(ex),
 })) ?? [])
 watch(()=>activeWorkout.value?.id,()=>{
+  exerciseOptionsId.value=null
   currentExercise.value=-1
   exercisePickerOpen.value=activeWorkout.value?.kind==='freeform' && !activeWorkout.value.exercises.length
   exerciseSearch.value=''
@@ -375,6 +356,7 @@ watch(()=>activeWorkout.value?.id,()=>{
 })
 watch([loggerOpen,()=>activeWorkout.value?.id],async()=>{await nextTick();if(loggerOpen.value&&activeWorkout.value){if(!workoutDialog.value?.open)workoutDialog.value?.showModal()}else workoutDialog.value?.close()})
 async function chooseExercise(index:number) {
+  exerciseOptionsId.value=null
   currentExercise.value=index
   await nextTick()
   const card=workoutDialog.value?.querySelector<HTMLElement>('.drawer-card')
@@ -410,7 +392,7 @@ function refreshCalendarsWhenReady(){
 }
 let calendarRefreshTimer: number | undefined
 watch([()=>store.userId,()=>store.syncStatus],refreshCalendarsWhenReady)
-onMounted(async () => { store.hydrateLocal(); await store.setSession(); refreshCalendarsWhenReady() })
+onMounted(async () => { store.hydrateLocal(); try { await openDeviceLink() } catch (error) { toastError.value=(error as Error).message }; await store.setSession(); refreshCalendarsWhenReady() })
 onMounted(() => {
   calendarRefreshTimer=window.setInterval(refreshCalendarsWhenReady, 15*60_000)
   window.addEventListener('focus',refreshCalendarsWhenReady)
@@ -422,7 +404,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange',refreshCalendarsWhenReady)
 })
 
-// Keep notification intent through sign-in and the first cloud refresh.
+// Keep notification intent through device restoration and the first cloud refresh.
 const launchParams = new URLSearchParams(window.location.search)
 const notificationWorkout = ref<{ date: string; owner: string } | null>(
   launchParams.has('workout') ? { date: launchParams.get('workout')!, owner: launchParams.get('owner') || '' } : null
@@ -479,44 +461,8 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           <span class="dot"></span>
           {{ !store.authReady ? 'Reconnecting…' : store.userId ? store.syncStatus : 'Saved on this device' }}
         </div>
-        <button v-if="store.authReady && !store.userId" class="ghost small" @click="showSignIn=!showSignIn">Connect sync</button>
-        <button v-if="store.userId" class="ghost small" @click="showPasswordSetup=!showPasswordSetup; accountError=''; accountMessage=''">Password</button>
-        <button v-if="store.userId" class="ghost small" @click="signOut()">Sign out</button>
       </div>
     </header>
-
-    <section v-if="cloudConfigured && store.authReady && !store.userId && showSignIn" class="cloud-card auth-card">
-      <div>
-        <strong>Sign in to sync Homebase</strong>
-        <p>Connect once on each device to keep your workouts together. Homebase remembers your session; your saved plan stays available offline.</p>
-      </div>
-      <div class="auth-stack">
-        <div class="auth-fields">
-          <input v-model="authEmail" type="email" autocomplete="email" placeholder="Email" aria-label="Email" />
-          <input v-model="authPassword" type="password" autocomplete="current-password" placeholder="Password" aria-label="Password" @keyup.enter="signInWithPassword" />
-        </div>
-        <div class="auth-actions">
-          <button class="primary" @click="signInWithPassword">Sign in</button>
-          <button class="ghost" @click="sendMagicLink">Email magic link</button>
-        </div>
-        <div v-if="authSent" class="success-note">Magic link sent. Open it on this device to finish signing in.</div>
-      </div>
-      <div v-if="authError" class="error-note">{{ authError }}</div>
-    </section>
-
-    <section v-if="store.userId && showPasswordSetup" class="cloud-card password-card">
-      <div>
-        <strong>Set a password for easy phone access</strong>
-        <p>You’ll stay signed in on each device, and future sign-ins won’t require an email link.</p>
-      </div>
-      <div class="auth-row password-setup">
-        <input v-model="newPassword" type="password" autocomplete="new-password" minlength="8" placeholder="New password (8+ characters)" @keyup.enter="saveAccountPassword" />
-        <button class="primary" @click="saveAccountPassword">Save password</button>
-        <button class="ghost" @click="showPasswordSetup=false; newPassword=''; accountError=''">Cancel</button>
-      </div>
-      <div v-if="accountError" class="error-note">{{ accountError }}</div>
-    </section>
-    <div v-if="accountMessage" class="success-banner">{{ accountMessage }}</div>
 
     <div v-if="store.syncError || toastError" class="error-note">{{ store.syncError || toastError }}</div>
     <nav class="homebase-nav" aria-label="Homebase features">
@@ -529,7 +475,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
     <div class="feature-content">
     <TodayView v-if="section==='today' && store.hydrated" @rhythm="selectedDate=$event;section='rhythm'" @workout="openFromRhythm" @guide="section='guide'" @training="section='training';tab='train'" />
     <GuideView v-if="section==='guide' && store.hydrated" />
-    <RhythmView v-if="section==='rhythm' && store.hydrated" v-model:selected-date="selectedDate" @workout="openFromRhythm" @training="section='training';tab='progress'" />
+    <RhythmView ref="plannerView" @bike-trends="openBikeTrends" v-if="section==='rhythm' && store.hydrated" v-model:selected-date="selectedDate" @workout="openFromRhythm" @training="section='training';tab='progress'" />
     <nav v-if="section==='training'" class="tabs training-navigation" aria-label="Training pages">
       <button :class="{active:tab==='train'}" :aria-current="tab==='train'?'page':undefined" @click="tab='train'">Train</button>
       <button :class="{active:tab==='history'||tab==='progress'}" :aria-current="tab==='history'||tab==='progress'?'page':undefined" @click="tab='history'">History</button>
@@ -539,7 +485,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
 
     <main v-if="section==='training'">
       <WorkoutReminders v-if="tab==='train'" />
-      <TrainingHome v-if="tab==='train'" @workout="openFromRhythm" @manage="tab='cycle'" @schedule="tab='schedule'" @history="tab='history'" @freeform="startFreeformWorkout" @new-cycle="store.state.plan.startDate=dateKey();tab='cycle'" />
+      <TrainingHome @ride-log="openRideLog" v-if="tab==='train'" @workout="openFromRhythm" @manage="tab='cycle'" @schedule="tab='schedule'" @history="tab='history'" @freeform="startFreeformWorkout" @new-cycle="store.state.plan.startDate=dateKey();tab='cycle'" />
       <section v-else-if="tab==='schedule'" class="page">
         <div class="section-head">
           <div>
@@ -590,7 +536,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           <button class="ghost" @click="startFreeformWorkout(selectedDate)">+ Freeform workout</button>
           <select @change="startSelectedSplit">
             <option value="">Log another workout…</option>
-            <option v-for="s in store.state.plan.splits" :key="s.id" :value="s.id">{{ s.name }}</option>
+            <option v-for="s in selectedDate ? store.workoutSplitsForDate(selectedDate) : []" :key="s.id" :value="s.id">{{ s.name }}</option>
           </select>
         </div>
       </section>
@@ -758,20 +704,32 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           <div class="log-ex-head">
             <div class="log-ex-main">
               <h3>{{ ex.name }}</h3>
-
+              <small v-if="ex.equipment || ex.variation" class="current-exercise-setup">{{ [ex.equipment,ex.variation].filter(Boolean).join(' · ') }}</small>
             </div>
-          <details class="exercise-tools"><summary>Exercise options</summary>
-              <div class="session-setup"><div class="eyebrow">TODAY’S SETUP</div><div class="session-variation"><label>Equipment<input v-model="ex.equipment" :disabled="isViewingCompleted" list="workout-equipment" placeholder="Choose equipment" /></label><label>Variation<input v-model="ex.variation" :disabled="isViewingCompleted" placeholder="Grip, bench angle…" /></label></div><label>Substituted for · optional<input v-model="ex.substitutedFrom" :disabled="isViewingCompleted" placeholder="Original movement" /></label><label>Exercise notes<textarea v-model="ex.notes" :disabled="isViewingCompleted" rows="2" placeholder="Setup, tempo, how it felt…" /></label></div>
-            <div v-if="!isViewingCompleted" class="exercise-actions"><button v-if="ex.sets.some(s=>!s.done&&!s.skipped&&!s.warmup)" class="text-btn muted" @click="skipExercise(ei)">Skip remaining sets</button><button type="button" class="text-btn muted" @click="removeDraftExercise(ei)">Remove from session</button></div>
-          </details>
+            <button type="button" class="ghost exercise-options-trigger" :id="'exercise-options-trigger-'+ex.id"
+              :aria-expanded="exerciseOptionsId===ex.id" :aria-controls="'exercise-options-'+ex.id"
+              @click="exerciseOptionsId=exerciseOptionsId===ex.id?null:ex.id">
+              {{ exerciseOptionsId===ex.id ? 'Hide options' : 'Exercise options' }}
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
+            </button>
           </div>
+          <ExerciseOptions v-if="exerciseOptionsId===ex.id" :exercise="ex" :workout="activeWorkout" :read-only="isViewingCompleted"
+            @close="closeExerciseOptions(ex.id)" @skip="skipExercise(ei);closeExerciseOptions(ex.id)" @remove="removeDraftExercise(ei)" />
           <ExerciseContext :exercise="ex" :workout="activeWorkout" :historical="isViewingCompleted" />
           <div v-if="skipUndos[ex.id] || ex.endedAt" class="skip-notice" role="status">Remaining working sets skipped<button v-if="!isViewingCompleted && skipUndos[ex.id]" class="text-btn" @click="undoExercise(ei)">Undo</button><button v-if="!isViewingCompleted" class="text-btn" @click="reasonOpen[ex.id]=!reasonOpen[ex.id]">{{ ex.skipReason?'Edit reason':'Add reason' }}</button><small v-if="ex.skipReason"> · {{ ex.skipReason }}</small><label v-if="!isViewingCompleted && reasonOpen[ex.id]">Reason · optional<select v-model="ex.skipReason" :aria-label="ex.name+' skip reason'"><option :value="undefined">No reason</option><option v-for="reason in skipReasons" :key="reason" :value="reason">{{ reason }}</option></select></label></div>
           <div v-if="!isViewingCompleted" class="exercise-actions set-add-actions"><button class="text-btn" @click="addSet(ei,true)">+ Add warmup</button><button v-if="!ex.sets.some(s=>s.warmup) && warmupsFor(ei).length" class="text-btn muted" @click="loadWarmups(ei)">Use previous {{ warmupsFor(ei).length }} warmups</button></div>
-          <div class="set-head"><span>#</span><span>Weight</span><span>Reps</span><span>RIR</span><span>Done</span><span>Type / skip</span></div>
+          <div v-if="!isViewingCompleted && ex.sets.length" class="weight-increments" role="group" aria-label="Weight increment">
+            <span>Weight step ({{ activeWorkout.unit }})</span>
+            <div>
+              <button v-for="step in weightIncrements" :key="step" type="button" :aria-pressed="step===weightStep"
+                @click="selectedWeightStep=step">{{ step }}</button>
+            </div>
+          </div>
+          <div class="set-head"><span>#</span><span>Weight ({{ activeWorkout.unit }})</span><span>Reps</span><span>RIR</span><span>Done</span><span class="set-type-heading">Type / skip</span></div>
           <div v-for="(s,si) in ex.sets" :key="s.id" class="set-row" :class="{done:s.done,skipped:s.skipped,warmup:s.warmup,'current-set':!s.done&&!s.skipped&&!s.warmup&&ex.sets.findIndex(x=>!x.done&&!x.skipped&&!x.warmup)===si}">
             <span class="set-number">{{ si+1 }}</span>
-            <input v-model.number="s.weight" :aria-label="`${ex.name} set ${si+1} weight`" type="number" min="0" inputmode="decimal" step="0.5" :disabled="isViewingCompleted || s.skipped" />
+            <WorkoutWeight :model-value="s.weight" @update:model-value="value => changeSetWeight(ex.sets,si,value)" :label="`${ex.name} set ${si+1} weight`" :step="weightStep" :unit="activeWorkout.unit"
+              :disabled="!!s.skipped" :read-only="isViewingCompleted" />
             <input v-model.number="s.reps" :aria-label="`${ex.name} set ${si+1} reps`" type="number" min="0" inputmode="numeric" :disabled="isViewingCompleted || s.skipped" />
             <span v-if="s.warmup || s.skipped" class="rir-not-applicable" :aria-label="s.warmup ? 'RIR not needed for warmup sets' : 'RIR not needed for skipped sets'">—</span>
             <input v-else :value="s.rir ?? ''" :aria-label="`${ex.name} set ${si+1} RIR`" @input="s.rir = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value)" :disabled="isViewingCompleted" type="number" inputmode="decimal" min="0" max="5" step="0.5" placeholder="—" />
@@ -807,9 +765,15 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
       </div>
     </dialog>
 
+    <dialog ref="chooser" class="workout-choice" aria-labelledby="choose-title">
+      <header><h2 id="choose-title">Choose your workout</h2><button class="ghost" @click="chooser?.close()">Close</button></header>
+      <label>Workout date<input type="date" v-model="chooserDate" required /></label>
+      <button v-for="split in choices" :key="split.id" :disabled="!chooserDate" @click="chooseSplit(split.id)"><strong>{{ split.name }}</strong><small>{{ store.scheduledSplitForDate(chooserDate)?.id === split.id ? 'Scheduled · ' : '' }}{{ split.items.length }} exercises</small></button>
+      <button :disabled="!chooserDate" @click="chooser?.close();startFreeformWorkout(chooserDate)"><strong>Empty workout</strong><small>Add exercises as you go</small></button>
+    </dialog>
     <footer>
       <div><strong class="footer-wordmark">homebase</strong><span>{{ store.userId ? 'Private cloud sync + local cache' : 'Saved in this browser' }}</span></div>
-      <div class="footer-actions"><button class="text-btn ambient-toggle" :aria-pressed="ambientEnabled && reducedMotion !== 'reduce'" :disabled="reducedMotion === 'reduce'" :title="reducedMotion === 'reduce' ? 'Reduced motion follows your device settings' : 'Pause or resume background motion'" @click="ambientEnabled = !ambientEnabled">{{ ambientEnabled && reducedMotion !== 'reduce' ? 'Pause atmosphere' : 'Atmosphere off' }}</button><input ref="importInput" hidden type="file" accept="application/json" @change="importJson" /><button class="ghost small" @click="importInput?.click()">Import JSON</button><button class="ghost small" @click="store.exportState()">Export JSON</button></div>
+      <div class="footer-actions"><DeviceLink /><button class="text-btn ambient-toggle" :aria-pressed="ambientEnabled && reducedMotion !== 'reduce'" :disabled="reducedMotion === 'reduce'" :title="reducedMotion === 'reduce' ? 'Reduced motion follows your device settings' : 'Pause or resume background motion'" @click="ambientEnabled = !ambientEnabled">{{ ambientEnabled && reducedMotion !== 'reduce' ? 'Pause atmosphere' : 'Atmosphere off' }}</button><input ref="importInput" hidden type="file" accept="application/json" @change="importJson" /><button class="ghost small" @click="importInput?.click()">Import JSON</button><button class="ghost small" @click="store.exportState()">Export JSON</button></div>
     </footer>
   </div>
 </template>

@@ -114,3 +114,46 @@ test('explicitly continuing a cycle preserves workouts, dates and its grouped hi
  assert.equal(d.store.scheduledSplitForDate('2026-11-03'),null)
  assert.equal(d.store.scheduledSplitForDate('2026-12-20'),null)
 })
+
+test('older backups initialize bike history and two devices can add rides on the same date',async()=>{
+  const laptop=device(), phone=device()
+  await use(laptop).importState(snapshot(), false)
+  assert.deepEqual(laptop.store.state.bikeRides, [])
+  await laptop.store.setSession()
+  await use(phone).setSession()
+  const ride = {id:'ride-laptop',date:'2026-12-03',miles:3.125,durationSeconds:905}
+  use(laptop).state.bikeRides.push(ride)
+  await laptop.store.pushCloud()
+  use(phone).state.bikeRides.push({...ride,id:'ride-phone',durationSeconds:610})
+  await phone.store.pushCloud()
+  await use(laptop).pullCloudOrSeed()
+  assert.deepEqual(laptop.store.state.bikeRides.map(r=>r.id).sort(), ['ride-laptop','ride-phone'])
+  assert.equal(JSON.parse(laptop.storage.getItem(key)).bikeRides.length,2)
+  laptop.store.state.bikeRides[0].miles=4.5
+  await laptop.store.pushCloud()
+  await use(phone).pullCloudOrSeed()
+  assert.equal(phone.store.state.bikeRides[0].miles,4.5)
+  phone.store.state.bikeRides.splice(0,1)
+  await phone.store.pushCloud()
+  await use(laptop).pullCloudOrSeed()
+  assert.equal(laptop.store.state.bikeRides.length,1)
+})
+
+test('choosing an alternate split preserves the scheduled session and unfinished drafts',()=>{
+  const d=device(), store=d.store
+  const cycle={id:'ppl', name:'PPL', startDate:'2026-11-29',weeks:6,days:['','','push','','pull','',''],splits:copy(store.state.plan.splits),appliedAt:'2026-11-29T12:00:00Z'}
+  store.state.cycles=[cycle];store.state.activeCycleId=cycle.id
+  const date='2026-12-01'
+  const planned=store.startWorkout(date)
+  const alt=store.startWorkout(date,'pull')
+  assert.equal(alt.name,'Pull')
+  assert.equal(alt.kind,'freeform')
+  assert.equal(alt.scheduledId,undefined)
+  assert.equal(store.startWorkout(date,'pull').id,alt.id)
+  store.skipScheduledWorkout(date)
+  assert.equal(store.state.draft.id,alt.id)
+  assert.equal(store.state.history.find(w=>w.id===planned.id).status,'skipped')
+  store.skipWorkoutDraft(alt.id)
+  assert.equal(store.resumeSkippedWorkout(alt.id).id,alt.id)
+  assert.equal(store.state.draft.name,'Pull')
+})

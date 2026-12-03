@@ -13,7 +13,7 @@ let pending: Promise<void> | null = null
 
 export async function calendarRequest<T>(action: string, body?: object): Promise<T> {
   const { data, error } = await supabase.auth.getSession()
-  if (error || !data.session?.access_token) throw Error('Sign in to Homebase to connect calendars.')
+  if (error || !data.session?.access_token) throw Error('Your calendars will refresh when this device reconnects.')
   const response = await fetch('/api/calendar?action=' + encodeURIComponent(action), {
     method: body ? 'POST' : 'GET',
     headers: {

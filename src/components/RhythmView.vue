@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BikeDayLog from './BikeDayLog.vue'
 import MomentumPanel from './MomentumPanel.vue'
 import PlanAdjustments from './PlanAdjustments.vue'
 import IntentionCapture from './IntentionCapture.vue'
@@ -8,7 +9,9 @@ import { useLiftStore } from '../store'
 import { carryGoalsForward, dateKey, deleteWeeklyGoal, entriesFor, formatDate, formatHour, hourNow, isDone, loadFor, mergeRhythm, moveWeeklyGoal, orderedWeeklyGoals, shiftDay, weekFor, workoutEntries } from '../rhythm'
 import type { Meeting, TimelineEntry } from '../rhythm'
 const props = defineProps<{ selectedDate: string }>()
-const emit = defineEmits<{ 'update:selectedDate': [value: string]; workout: [date: string, id?: string]; training: [] }>()
+const emit = defineEmits<{ 'update:selectedDate': [value: string]; workout: [date: string, id?: string]; training: []; bikeTrends: [] }>()
+const bikeLog = ref<InstanceType<typeof BikeDayLog> | null>(null)
+defineExpose({ openBikeLog: () => bikeLog.value?.edit() })
 const store = useLiftStore()
 const rhythm = computed(() => store.state.rhythm!)
 const selected = computed({get:()=>props.selectedDate,set:v=>emit('update:selectedDate',v)})
@@ -23,7 +26,7 @@ watch([currentWeek, weekKey, () => rhythm.value.weeklyWins, () => store.syncStat
   if (JSON.stringify(next) !== JSON.stringify(rhythm.value.weeklyWins[currentWeek.value] || [])) rhythm.value.weeklyWins[currentWeek.value] = next
 }, { deep: true, immediate: true })
 const weekLabel = computed(()=>`${formatDate(week.value[0]!,{month:'short',day:'numeric'})} – ${formatDate(week.value[6]!,{month:'short',day:'numeric',year:'numeric'})}`)
-const workouts = (key: string) => workoutEntries(key,store.scheduledSplitForDate(key),store.state.history,store.state.draft)
+const workouts = (key: string) => workoutEntries(key,store.scheduledSplitForDate(key),store.state.history,store.state.draft,store.state.pausedDrafts)
 const entries = computed(()=>entriesFor(rhythm.value,selected.value,workouts(selected.value)))
 const dayTasks = (key: string) => [...new Map(entriesFor(rhythm.value,key,workouts(key)).filter(e=>e.kind === 'task' || e.kind === 'intention' || (e.kind === 'workout' && e.status !== 'skipped')).map(e=>[e.id,e])).values()]
 const completion = (key: string) => {const tasks=dayTasks(key);return {done:tasks.filter(t=>isDone(rhythm.value,key,t)).length,total:tasks.length}}
@@ -168,7 +171,9 @@ onBeforeUnmount(()=>{window.clearInterval(timer);window.clearInterval(transferTi
         <section class="rhythm-card goals-card"><div class="rhythm-card-head"><div><div class="eyebrow">MAKE THIS WEEK COUNT</div><h2>Weekly goals</h2></div><strong class="count-accent">{{ goalsDone }}<small> / {{ meaningfulGoals.length }}</small></strong></div><div class="rhythm-mini-track goals-track"><i :style="{width:(meaningfulGoals.length?goalsDone/meaningfulGoals.length*100:0)+'%'}"></i></div>
 <div class="rhythm-goals"><div v-for="(goal,i) in goals" :key="weekKey+'-'+(goal.id || goal.index)" class="rhythm-goal" :class="{done:goal.done}"><div class="goal-priority"><span class="goal-index">{{ String(i+1).padStart(2,'0') }}</span><div v-if="goal.text.trim()" class="goal-order-controls"><button type="button" :disabled="meaningfulGoals[0]?.index===goal.index" :aria-label="'Move weekly goal '+(i+1)+' up'" title="Move up" @click="moveGoal(goal.index,-1)">↑</button><button type="button" :disabled="meaningfulGoals.at(-1)?.index===goal.index" :aria-label="'Move weekly goal '+(i+1)+' down'" title="Move down" @click="moveGoal(goal.index,1)">↓</button></div></div><div class="goal-copy"><textarea :value="goal.text" :aria-label="'Weekly goal '+(i+1)" placeholder="Add a weekly goal" rows="2" maxlength="4000" @input="setGoal(goal.index,'text',($event.target as HTMLTextAreaElement).value)"></textarea><small v-if="goal.carriedFrom" class="goal-origin">From {{ formatDate(goal.carriedFrom,{month:'short',day:'numeric'}) }}</small></div><button class="rhythm-check" :class="{checked:goal.done}" :disabled="!goal.text.trim()" :aria-label="(goal.done?'Reopen':'Complete')+' weekly goal '+(i+1)" :aria-pressed="goal.done" @click="setGoal(goal.index,'done',!goal.done)">{{ goal.done?'✓':'' }}</button><button v-if="goal.text.trim()" class="goal-delete" :aria-label="'Delete weekly goal '+(i+1)" title="Delete goal" @click="removeGoal(goal.index)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></svg></button></div></div><div v-if="deletedGoal" class="goal-delete-notice" role="status"><span>Goal deleted</span><button class="text-btn" @click="undoDeleteGoal">Undo</button></div>
         </section>
-        <section class="rhythm-card"><div class="rhythm-card-head"><h2>Body check</h2><span class="muted">{{ basicsCount }} / 6</span></div><div class="basics-grid"><button v-for="basic in basics" :key="basic.key" :class="{checked:daily[basic.key]}" :aria-pressed="Boolean(daily[basic.key])" @click="setDaily(basic.key,!daily[basic.key])"><strong>{{ basic.label }} <span v-if="daily[basic.key]">✓</span></strong><small>{{ basic.detail }}</small></button></div><div class="water-row"><span><strong>Water</strong><small>{{ Number(daily.water||0)*30 }} / 90 oz</small></span><div><button v-for="n in 3" :key="n" :class="{checked:Number(daily.water||0)>=n}" :aria-label="n*30+' ounces of water'" :aria-pressed="Number(daily.water||0)>=n" @click="setDaily('water',Number(daily.water||0)===n?n-1:n)">{{ n }}</button></div></div></section>
+        <section class="rhythm-card"><div class="rhythm-card-head"><h2>Body check</h2><span class="muted">{{ basicsCount }} / 6</span></div><div class="basics-grid"><button v-for="basic in basics" :key="basic.key" :class="{checked:daily[basic.key]}" :aria-pressed="Boolean(daily[basic.key])" @click="setDaily(basic.key,!daily[basic.key])"><strong>{{ basic.label }} <span v-if="daily[basic.key]">✓</span></strong><small>{{ basic.detail }}</small></button></div><div class="water-row"><span><strong>Water</strong><small>{{ Number(daily.water||0)*30 }} / 90 oz</small></span><div><button v-for="n in 3" :key="n" :class="{checked:Number(daily.water||0)>=n}" :aria-label="n*30+' ounces of water'" :aria-pressed="Number(daily.water||0)>=n" @click="setDaily('water',Number(daily.water||0)===n?n-1:n)">{{ n }}</button></div></div>
+          <BikeDayLog :key="selected" ref="bikeLog" :date="selected" @trends="emit('bikeTrends')" />
+        </section>
         <MomentumPanel :anchor="selected" />
         <PlanAdjustments v-if="selected===today" :today="today" />
         <details v-if="rhythm.importedAt" class="rhythm-transfer-details"><summary>Rhythm transfer</summary><p>Your saved Rhythm data was imported {{ formatDate(rhythm.importedAt.slice(0,10),{month:'short',day:'numeric'}) }}. Use Homebase for new changes.</p><button class="text-btn" @click="startTransfer">Bring in Rhythm again</button><button class="text-btn" @click="transferFile?.click()">Import transfer file</button><p v-if="rhythm.snapshotUpdatedAt">Calendar snapshot updated {{ rhythm.snapshotUpdatedAt }}. Add new meetings here as needed.</p></details>

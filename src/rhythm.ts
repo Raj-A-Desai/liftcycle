@@ -150,20 +150,21 @@ export function routineFor(rhythm: RhythmState, key: string): TimelineEntry[] {
     day === 2 ? task('vedflow',`${l.project} deep work`,'Two focused hours · product / business',19,21) : day === 4 ? task('vedflow-admin',`${l.project} or wedding / admin`,'Choose the one with actual pressure',19,21) : task('open-night','Open evening',l.people,19,22)]
   return [...work,walk,business,...other,read].sort((a,b)=>a.at-b.at)
 }
-export function workoutEntries(key: string, split: {name: string} | null, history: Workout[], draft: Workout | null): TimelineEntry[] {
-  const records = history.filter(w=>w.date === key)
+export function workoutEntries(key: string, split: {name: string} | null, history: Workout[], draft: Workout | null, paused: Workout[] = []): TimelineEntry[] {
+  const drafts = [...(draft ? [draft] : []), ...paused].filter(w => w.date === key)
+  const records = history.filter(w => w.date === key && !drafts.some(d => d.id === w.id))
   const at = weekday(key) === 6 ? 9 : 19
-  const entries = records.map(w=>({ id:`workout-${w.id}`,title:`${w.name} workout`,detail:w.status === 'skipped' ? 'Skipped' : 'Completed · saved in Training',at,endAt:at+1,kind:'workout' as const,workout:w,status:w.status === 'skipped' ? 'skipped' as const : 'completed' as const }))
-  const scheduledRecorded = records.some(w=>w.kind!=='freeform')
-  const planned = split && !scheduledRecorded && (!draft || draft.kind==='freeform')
-    ? [{id:`workout-${key}`,title:`${split.name} workout`,detail:'Planned in Training · 60-minute target',at,endAt:at+1,kind:'workout' as const,status:'planned' as const}]
-    : []
-  if (draft?.date === key) {
-    const saved = entries.findIndex(e=>e.workout.id === draft.id)
-    if (saved >= 0) entries.splice(saved,1)
-    return [...entries,...planned,{id:`workout-${draft.id}`,title:`${draft.name} workout`,detail:'In progress · resume your session',at,endAt:at+1,kind:'workout',workout:draft,status:'draft'}]
+  const entries: TimelineEntry[] = records.map(w => ({
+    id: `workout-${w.id}`, title: `${w.name} workout`, detail: w.status === 'skipped' ? 'Skipped' : 'Completed · saved in Training',
+    at, endAt: at + 1, kind: 'workout', workout: w, status: w.status === 'skipped' ? 'skipped' : 'completed',
+  }))
+  if (split && ![...records, ...drafts].some(w => w.kind !== 'freeform')) {
+    entries.push({ id: `workout-${key}`, title: `${split.name} workout`, detail: 'Planned in Training · 60-minute target', at, endAt: at + 1, kind: 'workout', status: 'planned' })
   }
-  return [...entries,...planned]
+  for (const w of drafts) {
+    entries.push({ id: `workout-${w.id}`, title: `${w.name} workout`, detail: 'In progress · resume your session', at, endAt: at + 1, kind: 'workout', workout: w, status: 'draft' })
+  }
+  return entries
 }
 export function entriesFor(rhythm: RhythmState, key: string, workouts: TimelineEntry[]): TimelineEntry[] {
   let tasks = routineFor(rhythm,key)

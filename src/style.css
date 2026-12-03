@@ -1620,10 +1620,8 @@ body {
   min-width: min(100%,390px);
 }
 
-.auth-fields {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+.auth-fields input {
+  width: 100%;
 }
 
 .auth-actions {
@@ -1636,40 +1634,11 @@ body {
   white-space: nowrap;
 }
 
-.password-card {
-  align-items: center;
-}
-
-.password-setup {
-  min-width: min(100%,470px);
-}
-
-.password-setup input {
-  min-width: 220px;
-}
-
-.success-banner {
-  margin: -6px 0 14px;
-  padding: 10px 13px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-control);
-  background: var(--on-success);
-  color: var(--success-text);
-  font-size: 12px;
-  font-weight: var(--weight-semibold);
-}
-
 @media (max-width:760px) {
-  .auth-fields {
-    grid-template-columns: 1fr;
-  }
   .auth-actions {
     justify-content: stretch;
   }
   .auth-actions button {
     flex: 1;
-  }
-  .password-setup {
-    min-width: 0;
   }
 }

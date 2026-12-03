@@ -18,3 +18,12 @@ export function sessionSets(history: Workout[], exercise: LoggedExercise, unit: 
     ...Array.from({ length: Math.max(count, working.length) }, (_, i) => freshSet(variedLoads ? (working[i]?.weight ?? load) : load, variedLoads ? (working[i]?.reps ?? reps) : reps)),
   ]
 }
+
+export function changeSetWeight(sets: LoggedSet[], index: number, weight: number) {
+  const edited = sets[index]
+  if (!edited || edited.skipped || !Number.isFinite(weight) || weight < 0) return
+  edited.weight = weight
+  for (const following of sets.slice(index + 1)) {
+    if (!following.done && !following.skipped && following.warmup === edited.warmup) following.weight = weight
+  }
+}

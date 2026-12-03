@@ -1,0 +1,25 @@
+import { supabase } from './supabase'
+
+export function captureDeviceLink() {
+  const ticket = new URLSearchParams(location.hash.slice(1)).get('homebase-device')
+  if (!ticket) return
+  sessionStorage.setItem('homebase-device-invite', ticket)
+  history.replaceState(history.state, '', location.pathname + location.search + '#/today')
+}
+
+export async function openDeviceLink() {
+  const ticket = sessionStorage.getItem('homebase-device-invite')
+  if (!ticket) return
+  const {error} = await supabase.auth.verifyOtp({ type:'email', token_hash:ticket })
+  if (error) throw new Error('Could not open this device link. Check your connection or get a fresh link from your other device.')
+  sessionStorage.removeItem('homebase-device-invite')
+}
+
+export async function otherDeviceLink() {
+  const {data} = await supabase.auth.getSession()
+  if (!data.session) throw Error('Open this option on your synced device.')
+  const response = await fetch('/api/device-link', {method:'POST', headers:{Authorization:'Bearer '+data.session.access_token}})
+  if (!response.ok) throw Error('Could not create a device link. Please try again.')
+  const {ticket} = await response.json()
+  return location.origin + '/#homebase-device=' + encodeURIComponent(ticket)
+}

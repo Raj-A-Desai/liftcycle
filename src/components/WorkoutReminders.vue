@@ -88,7 +88,7 @@ watch(() => store.userId, refresh)
     <summary>Workout reminders <span>{{ enabled ? 'On for this device' : 'Set up' }}</span></summary>
     <p v-if="needsInstall">On your iPhone, open Homebase in Safari, tap Share → Add to Home Screen, then open Homebase from its icon.</p>
     <p v-else-if="!supported">Open Homebase in a browser that supports push notifications.</p>
-    <p v-else-if="!store.userId">Sign in to your Homebase account to use your synced workout plan.</p>
+    <p v-else-if="!store.userId">{{ store.authReady ? 'Open your private Homebase link once on this device to enable reminders for your plan.' : 'Connecting to your workout plan…' }}</p>
     <form v-else @submit.prevent="save">
       <p>One reminder on days with a planned workout. Completed and skipped sessions are excluded using your latest synced plan.</p>
       <label>Reminder time <input v-model="time" type="time" required :disabled="busy" /></label>

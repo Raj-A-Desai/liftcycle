@@ -26,3 +26,10 @@ test('planned additional sets are retained and skipped warmups are not copied',(
  assert.equal(result.filter(s=>s.warmup).length,1)
  const manual=freshSet(25,8,true);assert.equal(manual.warmup,true);assert.equal(manual.rir,null);assert.equal(manual.done,false)
 })
+
+test('weight edits carry to later pending sets of the same type', async () => {
+  const { changeSetWeight } = await import('../src/sessionTemplate.ts')
+  const sets = [{}, {}, {done:true}, {skipped:true}, {warmup:true}, {}].map(s => ({weight:25, warmup:false, ...s}))
+  changeSetWeight(sets,1,32.5)
+  assert.deepEqual(sets.map(s=>s.weight), [25,32.5,25,25,25,32.5])
+})
