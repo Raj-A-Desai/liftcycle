@@ -1,19 +1,45 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {emptyRhythm,mergeRhythm,entriesFor,workoutEntries,dateKey,weekFor,loadFor,isDone,moveWeeklyGoal,orderedWeeklyGoals} from '../src/rhythm.ts'
+import {emptyRhythm,mergeRhythm,entriesFor,workoutEntries,dateKey,weekFor,loadFor,isDone,addWeeklyGoal,carryGoalsForward,moveWeeklyGoal,orderedWeeklyGoals} from '../src/rhythm.ts'
 
-test('goal priority survives reload and preserves identities, deletion slots and completed work',()=>{
- const goals=[{id:'a',text:'First',done:true},{id:'deleted',text:'Removed',deleted:true,done:false},{id:'b',text:'Second',done:false},{text:'',done:false},{id:'c',text:'Third',done:false}]
- moveWeeklyGoal(goals,4,-1)
- assert.deepEqual(orderedWeeklyGoals(goals).filter(g=>g.text).map(g=>g.id),['a','c','b'])
- moveWeeklyGoal(goals,4,-1)
- assert.deepEqual(orderedWeeklyGoals(JSON.parse(JSON.stringify(goals))).filter(g=>g.text).map(g=>g.id),['c','a','b'])
- assert.equal(goals[0].done,true)
- assert.equal(goals[1].deleted,true)
- assert.equal(goals[4].id,'c')
- const before=JSON.stringify(goals)
- moveWeeklyGoal(goals,4,-1)
- assert.equal(JSON.stringify(goals),before)
+test('one priority move skips completed, deleted and empty rows and survives reload', () => {
+  const goals = [
+    { id: 'a', text: 'First', done: false },
+    { id: 'removed', text: 'Removed', deleted: true, done: false },
+    { id: 'b', text: 'Finished', done: true },
+    { text: '', done: false },
+    { id: 'c', text: 'Last', done: false },
+  ]
+  moveWeeklyGoal(goals, 4, -1)
+  const reloaded = JSON.parse(JSON.stringify(goals))
+  assert.deepEqual(orderedWeeklyGoals(reloaded).filter(g => g.text).map(g => g.id), ['c', 'b', 'a'])
+  assert.equal(reloaded[1].deleted, true)
+  assert.equal(reloaded[2].done, true)
+  moveWeeklyGoal(goals, 4, -1)
+  moveWeeklyGoal(goals, 2, 1)
+  assert.deepEqual(goals, reloaded)
+})
+
+test('a full week accepts new goals before and after completion and retains weekly history', () => {
+  const week = '2026-11-29'
+  const weeks = { [week]: Array.from({ length: 5 }, (_, index) => ({
+    id: 'old-' + index, text: 'Goal ' + index, done: false, order: index + 10,
+  })) }
+  addWeeklyGoal(weeks, week, '  Sixth  ')
+  const rows = weeks[week]
+  assert.equal(orderedWeeklyGoals(rows).at(-1).text, 'Sixth')
+  rows.forEach(goal => { goal.done = true })
+  const history = structuredClone(rows)
+  addWeeklyGoal(weeks, week, 'Sixth')
+  addWeeklyGoal(weeks, week, '   ')
+  const saved = JSON.parse(JSON.stringify(weeks))
+  assert.deepEqual(saved[week].filter(goal => goal.done), history)
+  assert.equal(saved[week].length, 7)
+  assert.notEqual(rows[5].id, rows[6].id)
+  const next = carryGoalsForward(saved, '2026-12-06')
+  assert.deepEqual(next.map(goal => goal.id), [rows[6].id])
+  saved[week][0].done = false
+  assert.deepEqual(carryGoalsForward(saved, '2026-12-06').map(goal => goal.id), ['old-0', rows[6].id])
 })
 
 test('India leave focuses on wedding and VedFlow without Fed work, then resumes Fed on Nov 4',async()=>{

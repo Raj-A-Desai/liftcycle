@@ -106,6 +106,12 @@ async function openRideLog() {
   await nextTick()
   await plannerView.value?.openBikeLog()
 }
+async function openWeeklyGoals() {
+  selectedDate.value = dateKey()
+  section.value = 'rhythm'
+  await nextTick()
+  plannerView.value?.focusNewGoal()
+}
 async function openBikeTrends() {
   section.value = 'training'
   tab.value = 'train'
@@ -473,7 +479,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
       <button v-if="store.state.draft" class="resume-session" @click="resumeActiveDraft">Resume {{ store.state.draft.name }}</button>
     </nav>
     <div class="feature-content">
-    <TodayView v-if="section==='today' && store.hydrated" @rhythm="selectedDate=$event;section='rhythm'" @workout="openFromRhythm" @guide="section='guide'" @training="section='training';tab='train'" />
+    <TodayView v-if="section==='today' && store.hydrated" @rhythm="selectedDate=$event;section='rhythm'" @weekly-goals="openWeeklyGoals" @workout="openFromRhythm" @guide="section='guide'" @training="section='training';tab='train'" />
     <GuideView v-if="section==='guide' && store.hydrated" />
     <RhythmView ref="plannerView" @bike-trends="openBikeTrends" v-if="section==='rhythm' && store.hydrated" v-model:selected-date="selectedDate" @workout="openFromRhythm" @training="section='training';tab='progress'" />
     <nav v-if="section==='training'" class="tabs training-navigation" aria-label="Training pages">

@@ -7,7 +7,7 @@ import { carryGoalsForward, dateKey, formatDate, formatHour, hourNow, isDone, sh
 import MomentumPanel from './MomentumPanel.vue'
 import PlanAdjustments from './PlanAdjustments.vue'
 import IntentionCapture from './IntentionCapture.vue'
-const emit = defineEmits<{ rhythm:[date:string]; workout:[date:string,id?:string]; guide:[]; training:[] }>()
+const emit = defineEmits<{ rhythm:[date:string]; weeklyGoals:[]; workout:[date:string,id?:string]; guide:[]; training:[] }>()
 const store=useLiftStore()
 const clock=ref(new Date())
 let timer:ReturnType<typeof setInterval>
@@ -22,15 +22,17 @@ const tomorrow=computed(()=>dayEntries(store.state,shiftDay(today.value,1)).find
 const visibleEntries=computed(()=>entries.value.filter(e=>e.untimed || e.allDay || e.endAt>hour.value || isDone(store.state.rhythm!,today.value,e)).filter(e=>!isDone(store.state.rhythm!,today.value,e)).filter(e=>(attention.value.kind!=='entry' || e.id!==attention.value.entry.id) && !(attention.value.kind==='draft' && e.workout?.id===attention.value.workoutId)).slice(0,4))
 const earlier=computed(()=>entries.value.filter(e=>!e.untimed && !e.allDay && e.endAt<=hour.value && !isDone(store.state.rhythm!,today.value,e)).length)
 const week=computed(()=>weekSignals(store.state,today.value))
+const openGoals = computed(() => week.value.goals.filter(goal => !goal.done))
 const training=computed(()=>entries.value.find(e=>e.kind==='workout'))
 const guide=computed(()=>(store.state.reviews || []).filter(r=>r.weekEnd<today.value).sort((a,b)=>b.weekStart.localeCompare(a.weekStart))[0])
 const capture=ref<InstanceType<typeof IntentionCapture>|null>(null)
-function toggleGoal(id?:string,text?:string) {
-  const week=weekFor(today.value)[0]!
-  const goals=carryGoalsForward(store.state.rhythm!.weeklyWins,week)
-  const goal=goals.find(g=>id ? g.id===id : g.text===text)
-  if(goal)goal.done=!goal.done
-  store.state.rhythm!.weeklyWins[week]=goals
+function completeGoal(index: number) {
+  const week = weekFor(today.value)[0]!
+  const goals = carryGoalsForward(store.state.rhythm!.weeklyWins, week)
+  const goal = goals[index]
+  if (!goal) return
+  goal.done = true
+  store.state.rhythm!.weeklyWins[week] = goals
 }
 function toggleEntry(id: string) {
   const entry=entries.value.find(e=>e.id===id);if(!entry)return
@@ -56,7 +58,19 @@ function toggleEntry(id: string) {
           <p v-if="!visibleEntries.length" class="muted">The scheduled day is winding down. Leave room to rest, or choose one small intention.</p>
           <button v-if="earlier" class="text-btn muted" @click="emit('rhythm',today)">{{ earlier }} earlier items · review the full day</button>
         </section>
-        <section v-if="week.goals.length" class="quiet-section focus-section"><div class="section-title-row"><div><div class="eyebrow">FOCUS</div><h2>Your weekly priorities</h2></div><span class="muted">{{ week.goalsDone }} / {{ week.goals.length }}</span></div><div v-for="goal in week.goals.slice(0,5)" :key="goal.id||goal.text" class="home-goal" :class="{done:goal.done}"><button class="rhythm-check" :class="{checked:goal.done}" :aria-pressed="goal.done" :aria-label="(goal.done?'Reopen ':'Complete ')+goal.text" @click="toggleGoal(goal.id,goal.text)">{{ goal.done?'✓':'' }}</button><span>{{ goal.text }}</span></div><button v-if="!week.goals.length" class="text-btn" @click="emit('rhythm',today)">Choose this week’s priorities →</button></section>
+        <section class="quiet-section focus-section">
+          <div class="section-title-row">
+            <div><div class="eyebrow">FOCUS</div><h2>Your weekly priorities</h2></div>
+            <span v-if="week.goals.length" class="muted">{{ week.goalsDone }} / {{ week.goals.length }} complete</span>
+          </div>
+          <div v-for="goal in openGoals.slice(0, 5)" :key="goal.index" class="home-goal">
+            <button class="rhythm-check" :aria-label="'Complete ' + goal.text" @click="completeGoal(goal.index)"></button>
+            <span>{{ goal.text }}</span>
+          </div>
+          <button class="text-btn" @click="emit('weeklyGoals')">
+            {{ openGoals.length ? 'Manage weekly goals' : 'Add a weekly goal' }}
+          </button>
+        </section>
       </div>
       <aside class="today-context"><section v-if="training && !(attention.kind==='draft' || attention.kind==='entry' && attention.entry.kind==='workout')" class="quiet-section training-preview"><div class="eyebrow">TRAINING</div><h2>{{ training?.workout?.name || store.scheduledSplitForDate(today)?.name || 'Room to recover' }}</h2><p>{{ training ? training.status==='completed'?'Today’s session is saved.':training.status==='skipped'?'Today’s session was skipped.':'One session, one exercise at a time.' : 'No workout scheduled today.' }}</p><button class="text-btn" @click="training?emit('workout',today,training.workout?.id):emit('training')">{{ training?.status==='completed'?'View session':training?'Open workout →':'View training week →' }}</button></section><MomentumPanel :anchor="today" />
         <section v-if="guide" class="quiet-section guide-preview"><div class="eyebrow">FROM YOUR GUIDE · {{ formatDate(guide.weekEnd,{month:'short',day:'numeric'}) }}</div><h2>{{ guide.nextWeekFocus }}</h2><p>{{ guide.message }}</p><button class="text-btn" @click="emit('guide')">Read reflection →</button></section>

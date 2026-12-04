@@ -1,4 +1,5 @@
 import type { Workout } from './types'
+import { newId } from './id.ts'
 
 export type DayLoad = 'red' | 'yellow' | 'green' | 'off'
 export interface Goal { text: string; done: boolean; id?: string; carriedFrom?: string; deleted?: boolean; order?: number }
@@ -8,10 +9,22 @@ export function orderedWeeklyGoals(goals: Goal[]) {
     .sort((a,b)=>(a.order ?? a.index)-(b.order ?? b.index) || a.index-b.index)
 }
 
+export function addWeeklyGoal(weeks: Record<string, Goal[]>, week: string, text: string) {
+  const title = text.trim()
+  if (!title) return
+  const goals = weeks[week] ??= []
+  const last = orderedWeeklyGoals(goals).at(-1)
+  const order = last ? (last.order ?? last.index) + 1 : 0
+  goals.push({ id: newId(), text: title, done: false, order })
+}
+
 export function moveWeeklyGoal(goals: Goal[], index: number, direction: -1 | 1) {
   const visible = orderedWeeklyGoals(goals).filter(goal=>goal.text.trim())
-  const from = visible.findIndex(goal=>goal.index===index), to = from+direction
-  if (from < 0 || to < 0 || to >= visible.length) return
+  const from = visible.findIndex(goal=>goal.index===index && !goal.done)
+  if (from < 0) return
+  let to = from + direction
+  while (visible[to]?.done) to += direction
+  if (!visible[to]) return
   ;[visible[from],visible[to]] = [visible[to]!,visible[from]!]
   visible.forEach((goal,order)=>{ goals[goal.index]!.order=order })
 }

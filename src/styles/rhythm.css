@@ -16,6 +16,13 @@
 .intention-edit { grid-column: 3; justify-self: start; font-size: 11px; padding: 0; min-height: 24px; }
 .rhythm-sidebar .quiet-section { padding: 18px; background: transparent; }
 .goals-card { background: var(--surface-low); }
+.weekly-goal-form { display: flex; align-items: start; gap: 8px; }
+.weekly-goal-form textarea { flex: 1; min-width: 0; min-height: 44px; resize: vertical; }
+.weekly-goal-form button { min-height: 44px; white-space: nowrap; }
+.weekly-goal-form + .rhythm-goals { margin-top: 12px; }
+.weekly-goals-completed { margin-top: 12px; }
+.weekly-goals-completed summary { padding: 10px 0; color: var(--text-secondary); cursor: pointer; }
+.weekly-goals-completed summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 .rhythm-goal { border: 0; background: transparent; border-bottom: 1px solid var(--divider-subtle); }
 .basics-grid button, .water-row button { border-color: transparent; }
 @media (min-width:1200px) {
