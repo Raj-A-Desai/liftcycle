@@ -11,7 +11,7 @@ export function captureDeviceLink() {
   const ticket = new URLSearchParams(location.hash.slice(1)).get('homebase-device')
   if (!ticket) return
   sessionStorage.setItem('homebase-device-invite', ticket)
-  history.replaceState(history.state, '', location.pathname + location.search + '#/today')
+  history.replaceState(history.state, '', location.pathname + location.search + '#/rhythm')
 }
 
 export async function openDeviceLink() {

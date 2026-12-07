@@ -4,6 +4,18 @@ import { mergeCloudState, mergeValue } from '../src/cloudMerge.ts'
 const copy=v=>JSON.parse(JSON.stringify(v))
 const state=()=>({schemaVersion:3,unit:'lb',plan:{name:'PPL'},library:[],cycles:[],activeCycleId:null,history:[],draft:null,pausedDrafts:[],rhythm:{daily:{},weeklyWins:{}}})
 const workout=(id)=>({id,date:'2026-10-13',name:'Push',notes:'',unit:'lb',status:'completed',exercises:[{id:'exercise',sets:[{id:'set1',done:false,weight:20,reps:8},{id:'set2',done:false,weight:20,reps:8}]}]})
+test('a scheduled reflection and an offline review edit survive the same sync', () => {
+ const base=state()
+ base.reviews=[{weekStart:'2026-11-22', message:'Original'}]
+ const local=copy(base), remote=copy(base)
+ local.reviews[0].message='Edited on device'
+ local.rhythm.daily['2026-12-06']={walk:true}
+ remote.reviews.push({weekStart:'2026-11-29', message:'Weekly reflection'})
+ const synced=mergeCloudState(base,local,remote)
+ assert.deepEqual(synced.reviews,[local.reviews[0],remote.reviews[1]])
+ assert.deepEqual(synced.rhythm.daily,local.rhythm.daily)
+ assert.deepEqual(mergeCloudState(base,synced,remote).reviews,synced.reviews)
+})
 test('separate device edits merge down to individual workout sets and daily fields',()=>{
  const base=state();base.draft=workout('push');const local=copy(base),remote=copy(base)
  local.draft.exercises[0].sets[0].done=true;remote.draft.exercises[0].sets[1].done=true

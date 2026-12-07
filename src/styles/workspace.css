@@ -18,7 +18,7 @@
 @media (max-width:560px) {
   .app-shell { padding-bottom: 110px; }
 
-  .homebase-nav { position: fixed; bottom: 0; left: 0; right: 0; margin: 0; padding: 8px 8px max(8px,env(safe-area-inset-bottom)); border-top: 1px solid var(--divider-subtle); background: var(--canvas); z-index: 10; display: grid; grid-template-columns: repeat(4,1fr); gap: 6px; }
+  .homebase-nav { position: fixed; bottom: 0; left: 0; right: 0; margin: 0; padding: 8px 8px max(8px,env(safe-area-inset-bottom)); border-top: 1px solid var(--divider-subtle); background: var(--canvas); z-index: 10; display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; }
 
   .homebase-nav > button { display: flex; flex-direction: column; gap: 6px; font-size: 11px; padding: 10px 4px; min-height: 60px; }
 

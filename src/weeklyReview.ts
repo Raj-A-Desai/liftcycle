@@ -58,8 +58,10 @@ export function buildWeeklyReviewInput(state: LiftCycleState, start: string, tod
   const goalWeeks=Array.from({length:5},(_,n)=>shiftDay(start,-7*n))
   return {
     version:1, timeZone:'America/New_York', weekStart:start, weekEnd:end, exportedAt:new Date().toISOString(),
-    goals: signals.goals,
+    goals: signals.goals, weeklyWorkoutGoal: state.settings?.weeklyWorkoutGoal ?? 3,
+    bikeRides: (state.bikeRides || []).filter(ride => days.includes(ride.date)),
     days:days.map(date=>({date,hasPlanningObservations:Boolean(Object.keys(state.rhythm!.daily[date] || {}).some(k=>k.startsWith('task-') || k === 'read' || k === 'walk')),
+      recordedChecks: state.rhythm!.daily[date] || {},
       entries:dayEntries(state,date).map(e=>({...e,completed:isDone(state.rhythm!,date,e),observation:e.kind === 'intention' ? 'explicit intention' : isDone(state.rhythm!,date,e) ? 'completed' : 'unrecorded'})),
       trainingPlan:plannedSplit(state,date)?.name ?? null})),
     workouts, trainingMoves:(state.trainingMoves || []).filter(m=>days.includes(m.fromDate) || days.includes(m.date)),

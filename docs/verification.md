@@ -34,8 +34,8 @@ A live read-only Supabase catalog query confirmed `user_app_state.state` is JSON
 and row-level security remains enabled. No production rows, policies or schema
 were changed. Authenticated cross-device sync of the new fields was not exercised
 with the owner's live session; they use the existing unchanged snapshot transport.
-Guide currently validates/saves real imported reviews. Model generation and a
-scheduler remain intentionally unconnected, as described in weekly-review.md.
+This earlier verification covered manual review import. The current scheduled
+workflow is documented in weekly-review.md.
 
 ## Clarity iteration
 

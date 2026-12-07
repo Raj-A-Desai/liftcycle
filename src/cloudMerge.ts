@@ -2,19 +2,19 @@ import type { LiftCycleState, Workout } from './types.ts'
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const object = (v: any) => v !== null && typeof v === 'object' && !Array.isArray(v)
-const keyed = (a: any[]) => a.every(v => object(v) && typeof v.id === 'string') && new Set(a.map(v=>v.id)).size === a.length
+const keyed = (rows: any[], key: string) => rows.every(row => object(row) && typeof row[key] === 'string') && new Set(rows.map(row => row[key])).size === rows.length
 
 // Apply only changes since the shared snapshot, recursively down to individual sets.
 // Concurrent edits to the same field use this device's pending value. A later sync
 // receives that resolved value; unrelated changes from either device survive.
-export function mergeValue(base: any, local: any, remote: any, knownBase = true): any {
+export function mergeValue(base: any, local: any, remote: any, knownBase = true, recordKey = 'id'): any {
   if (same(local, remote)) return local
   if (knownBase && same(local, base)) return remote
   if (knownBase && same(remote, base)) return local
-  if (Array.isArray(local) && Array.isArray(remote) && keyed(local) && keyed(remote)) {
-    const before = new Map((Array.isArray(base) ? base : []).map(v=>[v.id,v]))
-    const ours = new Map(local.map(v=>[v.id,v])), theirs = new Map(remote.map(v=>[v.id,v]))
-    return [...new Set([...remote.map(v=>v.id), ...local.map(v=>v.id)])].flatMap(id=> {
+  if (Array.isArray(local) && Array.isArray(remote) && keyed(local,recordKey) && keyed(remote,recordKey)) {
+    const before = new Map((Array.isArray(base) ? base : []).map(v=>[v[recordKey],v]))
+    const ours = new Map(local.map(v=>[v[recordKey],v])), theirs = new Map(remote.map(v=>[v[recordKey],v]))
+    return [...new Set([...theirs.keys(), ...ours.keys()])].flatMap(id=> {
       const l=ours.get(id), r=theirs.get(id), b=before.get(id)
       if (l === undefined || r === undefined) {
         const surviving=l ?? r
@@ -27,7 +27,7 @@ export function mergeValue(base: any, local: any, remote: any, knownBase = true)
   if (object(local) && object(remote)) {
     const result: Record<string,any> = {}
     for (const key of new Set([...Object.keys(local),...Object.keys(remote)])) {
-      const value=mergeValue(base?.[key],local[key],remote[key],knownBase)
+      const value=mergeValue(base?.[key],local[key],remote[key],knownBase,key === 'reviews' ? 'weekStart' : 'id')
       if (value !== undefined) result[key]=value
     }
     if (result.done === true && result.skipped === true) result.skipped = false

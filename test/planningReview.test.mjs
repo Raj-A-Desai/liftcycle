@@ -37,7 +37,14 @@ test('weekly review persistence is validated/idempotent and preserves state/hist
  assert.throws(()=>saveWeeklyReview(s,{...review(),weekEnd:'2026-10-10'},'2026-10-08'));assert.throws(()=>validateWeeklyReview({...review(),wins:['']},'2026-10-08'))
 })
 test('review input uses completed weeks and distinguishes unknown plans from failure',()=>{
- const s=state();const input=buildWeeklyReviewInput(s,'2026-09-27','2026-10-08');assert.equal(input.days.length,7);assert.equal(input.days[0].hasPlanningObservations,false)
+ const s=state()
+ s.settings={weeklyWorkoutGoal:2}
+ s.rhythm.daily['2026-09-28']={water:2}
+ s.bikeRides=[{id:'in',date:'2026-10-03',miles:4,durationSeconds:900},{id:'out',date:'2026-10-04',miles:8,durationSeconds:1800}]
+ const input=buildWeeklyReviewInput(s,'2026-09-27','2026-10-08')
+ assert.equal(input.days.length,7);assert.equal(input.days[0].hasPlanningObservations,false)
+ assert.equal(input.weeklyWorkoutGoal,2);assert.deepEqual(input.bikeRides,[s.bikeRides[0]])
+ assert.deepEqual(input.days[1].recordedChecks,{water:2})
  assert.ok(input.days[0].entries.every(e=>e.observation==='unrecorded'));assert.throws(()=>buildWeeklyReviewInput(s,'2026-10-04','2026-10-08'))
 })
 

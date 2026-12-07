@@ -1,28 +1,30 @@
-# Weekly review boundary
+# Homebase weekly reflections
 
-The implementation prepares an external review workflow; it does not generate
-AI text, send prompts to a model, or schedule automatic jobs yet. Guide accurately
-shows this state. There are no placeholder reflections in production.
+The owner's scheduled ChatGPT check-in writes to Guide every Monday at 8 a.m.
+America/New_York. It reviews the preceding completed week using the private
+Supabase connection. The job runs while Homebase is closed. The Planner is the
+home screen and Guide opens the newest saved reflection.
 
 ## Read the week
 
 Weeks run Sunday–Saturday in America/New_York, matching Rhythm and LiftCycle.
-Run after local Saturday ends (for example Sunday morning). DST must be handled
-by the scheduler, not a fixed UTC offset.
+The scheduled run reads the closed week on Monday morning in local time,
+including across daylight-saving transitions.
 
 `buildWeeklyReviewInput(state, weekStart)` in `src/weeklyReview.ts` rejects
 incomplete weeks and exports:
 
 - week boundaries, timezone and export timestamp;
 - weekly goals including completed and carried goals;
-- each day's fixed/flexible entries, completion and observation coverage;
+- each day's fixed/flexible entries, recorded checkmarks and observation coverage;
+- the configured weekly workout goal and the week's dated bike rides in miles and seconds;
 - planned training, logged/skipped sessions, completed/warmup/skipped/unfinished
   sets, load, reps, RIR, unit, equipment, variation, substitution and notes;
 - up to three earlier sessions per exercise with setup comparability;
 - explicitly applied training moves and intention movement history;
 - Momentum signals, three previous weekly summaries and earlier Guide entries.
 
-Guide → Export review data is the initial manual route. Export files are personal
+Guide also supports manual export and import. Export files are personal
 and should not be committed. Unchecked routine blocks mean *unrecorded*, not
 proven nonattendance. Missing RIR is unknown. Compare progression only when
 unit, equipment and variation match; warmups never count as working volume.
@@ -59,13 +61,12 @@ existing private `public.user_app_state.state` JSONB snapshot. This is an additi
 schema-v3 field; no table migration is needed. Local cache, realtime sync,
 exports and existing optimistic conflict handling all include it.
 
-Guide renders a chronological index and a full reflection. Today shows the newest
-completed-week focus and message, labeled with the review date. Empty Guide has
-no fabricated AI output. UI actions do not apply recommendations automatically.
+Guide's week picker opens earlier reflections. A device that has only local
+data can recover its saved workspace to see the owner's weekly history.
 
-## Future scheduled adapter
+## Scheduled write
 
-An external runner should:
+The Monday check-in follows these steps:
 
 1. Authenticate as the intended owner through a trusted server integration.
    Browser/publishable keys alone cannot read private state. Keep model/server
@@ -74,18 +75,17 @@ An external runner should:
 3. Build the completed-week input with the same pure boundary and generate the
    structured response using a model's schema/structured-output support.
 4. Validate it with `validateWeeklyReview`.
-5. Re-read the latest state and upsert *only* that review with
-   `saveWeeklyReview`; preserve every other field, including unknown extensions.
-6. Update the row with an `updated_at` equality guard and require a returned row.
-   If another device changed it, re-read and retry the merge. Never use an
-   unconditional whole-state upsert or overwrite an offline workout.
-7. Record scheduler success/failure separately; retry idempotently by weekStart.
-   Homebase's existing realtime subscription receives the saved entry.
+5. Append each missing review to the current row with `jsonb_set`. Match the
+   configured owner's UUID, the singleton in `homebase_owner`, and the
+   `updated_at` from the evidence read. Also require the week to be absent.
+6. Require a returned row. On concurrent edits, reread the evidence and retry.
+   When the week already exists, preserve it, including manual edits.
+7. Verify the saved week with a separate read, then link to Guide in the
+   check-in. Catch up missing completed weeks after interruptions. The app
+   merges synced reviews by `weekStart`.
 
-No public unauthenticated review endpoint or service-role key has been introduced.
-A live scheduler and model credentials are a later integration, not simulated
-with local canned messages. The manual boundary can already validate, persist
-and render genuine generated reviews.
+The schedule and owner binding live in the private task. Production observations
+and generated reflections belong in the owner's private state.
 
 ## Clarity iteration: longitudinal observations
 
@@ -100,4 +100,4 @@ The version 1 input now includes a `longitudinal` object in addition to the comp
 
 These are observations for the generation workflow, not AI pattern claims fabricated by the UI. Goal completion and an intention's present completion state are not timestamped; do not infer an earlier completion date from them. Historic Momentum is recomputed from available snapshots rather than stored as immutable past guidance.
 
-Raj may be addressed sparingly in meaningful guidance. The Today greeting uses his name; navigation, metric labels and workout logging remain concise.
+Use Raj's name sparingly in personal guidance.

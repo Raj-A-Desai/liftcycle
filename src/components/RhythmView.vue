@@ -7,13 +7,14 @@ import IntentionCapture from './IntentionCapture.vue'
 import { newId } from '../id'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useLiftStore } from '../store'
+import { primaryAttention } from '../attention'
 import { addWeeklyGoal, carryGoalsForward, dateKey, deleteWeeklyGoal, entriesFor, formatDate, formatHour, hourNow, isDone, loadFor, mergeRhythm, moveWeeklyGoal, orderedWeeklyGoals, shiftDay, weekFor, workoutEntries } from '../rhythm'
 import type { Goal, Meeting, TimelineEntry } from '../rhythm'
 const props = defineProps<{ selectedDate: string }>()
 const emit = defineEmits<{ 'update:selectedDate': [value: string]; workout: [date: string, id?: string]; training: []; bikeTrends: [] }>()
 const bikeLog = ref<InstanceType<typeof BikeDayLog> | null>(null)
 const goalInput = ref<HTMLTextAreaElement | null>(null)
-defineExpose({ openBikeLog: () => bikeLog.value?.edit(), focusNewGoal: () => goalInput.value?.focus() })
+defineExpose({ openBikeLog: () => bikeLog.value?.edit() })
 const store = useLiftStore()
 const rhythm = computed(() => store.state.rhythm!)
 const selected = computed({get:()=>props.selectedDate,set:v=>emit('update:selectedDate',v)})
@@ -30,6 +31,12 @@ watch([currentWeek, weekKey, () => rhythm.value.weeklyWins, () => store.syncStat
 const weekLabel = computed(()=>`${formatDate(week.value[0]!,{month:'short',day:'numeric'})} – ${formatDate(week.value[6]!,{month:'short',day:'numeric',year:'numeric'})}`)
 const workouts = (key: string) => workoutEntries(key,store.scheduledSplitForDate(key),store.state.history,store.state.draft,store.state.pausedDrafts)
 const entries = computed(()=>entriesFor(rhythm.value,selected.value,workouts(selected.value)))
+const upcomingCommitment = computed(() => {
+  if (selected.value !== today.value) return
+  const hour = hourNow(now.value)
+  const focus = primaryAttention(store.state, selected.value, hour)
+  if (focus.kind === 'entry' && focus.entry.intent === 'fixed' && focus.entry.at > hour) return focus.entry.id
+})
 const dayTasks = (key: string) => [...new Map(entriesFor(rhythm.value,key,workouts(key)).filter(e=>e.kind === 'task' || e.kind === 'intention' || (e.kind === 'workout' && e.status !== 'skipped')).map(e=>[e.id,e])).values()]
 const completion = (key: string) => {const tasks=dayTasks(key);return {done:tasks.filter(t=>isDone(rhythm.value,key,t)).length,total:tasks.length}}
 const dayProgress = computed(()=>completion(selected.value))
@@ -172,7 +179,7 @@ onBeforeUnmount(()=>{window.clearInterval(timer);window.clearInterval(transferTi
         <div ref="timeline" class="rhythm-timeline">
           <article v-for="(entry,i) in entries" :key="entry.id+'-'+entry.at" class="rhythm-entry" :class="[entry.kind,entry.intent,{done:isDone(rhythm,selected,entry),current:isCurrent(entry),skipped:entry.status==='skipped'}]" :data-timed="!entry.allDay&&!entry.untimed?'':undefined" :data-start="entry.at" :data-end="entry.endAt">
             <div class="entry-time"><strong>{{ entry.untimed ? 'Open' : entry.allDay ? 'All day' : formatHour(entry.at) }}</strong><small v-if="entry.untimed">{{ Math.round((entry.endAt-entry.at)*60) }} min</small><small v-else-if="!entry.allDay">– {{ formatHour(entry.endAt) }}</small></div><span class="entry-dot" aria-hidden="true"></span>
-            <div class="entry-copy"><span class="entry-semantic">{{ entry.intent==='fixed'?'Fixed commitment':'Flexible intention' }}</span><strong>{{ entry.title }}</strong><small>{{ entry.detail }}</small><span v-if="entry.kind==='workout'" class="entry-source">Training · {{ entry.status==='draft'?'in progress':entry.status }}</span></div>
+            <div class="entry-copy"><span class="entry-semantic">{{ entry.id === upcomingCommitment ? 'Up next · Fixed commitment' : entry.intent==='fixed' ? 'Fixed commitment' : 'Flexible intention' }}</span><strong>{{ entry.title }}</strong><small>{{ entry.detail }}</small><span v-if="entry.kind==='workout'" class="entry-source">Training · {{ entry.status==='draft'?'in progress':entry.status }}</span></div>
             <button v-if="entry.kind==='task'||entry.kind==='intention'" class="rhythm-check" :class="{checked:isDone(rhythm,selected,entry)}" :aria-label="(isDone(rhythm,selected,entry)?'Reopen ':'Complete ')+entry.title" :aria-pressed="isDone(rhythm,selected,entry)" @click="toggleTask(entry)"><span aria-hidden="true">{{ isDone(rhythm,selected,entry)?'✓':'' }}</span></button>
             <button v-if="entry.kind==='intention'" class="text-btn intention-edit" :aria-label="'Edit '+entry.title" @click="capture?.open(selected,entry.id)">Edit</button><button v-else-if="entry.kind==='workout'" class="workout-link" @click="emit('workout',selected,entry.workout?.id)">{{ entry.status==='completed'?'View':entry.status==='skipped'?'Restore':entry.status==='draft'?'Resume':'Log workout' }}</button>
             <button v-else-if="entry.kind==='meeting'" class="text-btn" :aria-label="'Edit '+entry.title" @click="openMeeting(entry.id)">Edit</button><span v-else-if="entry.kind==='calendar'" class="fixed-label">Fixed</span>

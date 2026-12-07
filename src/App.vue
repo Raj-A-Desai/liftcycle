@@ -3,7 +3,6 @@ import { newId } from './id'
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useLiftStore } from './store'
 import RhythmView from './components/RhythmView.vue'
-import TodayView from './components/TodayView.vue'
 import GuideView from './components/GuideView.vue'
 import TrainingHome from './components/TrainingHome.vue'
 import WorkoutReminders from './components/WorkoutReminders.vue'
@@ -48,7 +47,8 @@ watch(ambientEnabled, enabled => {
   try { localStorage.setItem('homebase-ambient-enabled', String(enabled)) } catch { /* Keep the control usable without storage. */ }
 })
 const tab = ref<'train'|'schedule'|'cycle'|'exercises'|'history'|'progress'>('train')
-const section = ref<'today'|'rhythm'|'training'|'guide'>('today')
+const section = ref<'rhythm'|'training'|'guide'>('rhythm')
+const selectedDate = ref(dateKey())
 const loggerOpen = ref(false)
 const viewedWorkoutId = ref<string | null>(null)
 const activeWorkout = computed(() => viewedWorkoutId.value
@@ -72,7 +72,12 @@ watch(loggerOpen, () => {
 
 function readRoute() {
   const parts = window.location.hash.replace('#/','').split('/')
-  section.value = ['rhythm','training','guide'].includes(parts[0] || '') ? parts[0] as typeof section.value : 'today'
+  const route = parts[0]
+  section.value = route === 'training' || route === 'guide' ? route : 'rhythm'
+  if (!window.location.hash || window.location.hash === '#' || route === '' || route === 'today') {
+    selectedDate.value = dateKey()
+    window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search + '#/rhythm')
+  }
   if (['train','schedule','cycle','exercises','history','progress'].includes(parts[1] || '')) tab.value = parts[1] as typeof tab.value
   else if(section.value==='training')tab.value='train'
 }
@@ -98,19 +103,12 @@ const showExerciseForm = ref(false)
 const editingExerciseId = ref<string | null>(null)
 const toastError = ref('')
 const weekAnchor = ref(new Date())
-const selectedDate = ref(dateKey())
 const plannerView = ref<InstanceType<typeof RhythmView> | null>(null)
 async function openRideLog() {
   selectedDate.value = dateKey()
   section.value = 'rhythm'
   await nextTick()
   await plannerView.value?.openBikeLog()
-}
-async function openWeeklyGoals() {
-  selectedDate.value = dateKey()
-  section.value = 'rhythm'
-  await nextTick()
-  plannerView.value?.focusNewGoal()
 }
 async function openBikeTrends() {
   section.value = 'training'
@@ -460,7 +458,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
   <div class="app-shell" :class="{'training-section':section==='training'}">
     <header class="topbar">
       <div>
-        <a class="homebase-brand" href="#/today" aria-label="Homebase home" @click="section='today'"><HomebaseBrand /></a>
+        <a class="homebase-brand" href="#/rhythm" aria-label="Homebase home" @click="selectedDate=dateKey();section='rhythm'"><HomebaseBrand /></a>
       </div>
       <div class="account-cluster">
         <div class="sync-pill" :class="store.syncStatus">
@@ -472,14 +470,12 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
 
     <div v-if="store.syncError || toastError" class="error-note">{{ store.syncError || toastError }}</div>
     <nav class="homebase-nav" aria-label="Homebase features">
-      <button :class="{active:section==='today'}" :aria-current="section==='today'?'page':undefined" @click="section='today'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v10h-6v-7H9v7H3z"/></svg>Today<span>What matters now</span></button>
       <button :class="{active:section==='rhythm'}" :aria-current="section==='rhythm'?'page':undefined" @click="section='rhythm'"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2"/></svg>Planner<span>Your day & week</span></button>
       <button :class="{active:section==='training'}" :aria-current="section==='training'?'page':undefined" @click="section='training';tab='train'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14m12-14v14M3 8v8m18-8v8M6 12h12"/></svg>Training<span>Your training</span></button>
       <button :class="{active:section==='guide'}" :aria-current="section==='guide'?'page':undefined" @click="section='guide'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7a3 3 0 013 3v14a4 4 0 00-4-2H4V4zm10 3a3 3 0 013-3h3v15h-3a4 4 0 00-3 2"/></svg>Guide<span>Reflect & adjust</span></button>
       <button v-if="store.state.draft" class="resume-session" @click="resumeActiveDraft">Resume {{ store.state.draft.name }}</button>
     </nav>
     <div class="feature-content">
-    <TodayView v-if="section==='today' && store.hydrated" @rhythm="selectedDate=$event;section='rhythm'" @weekly-goals="openWeeklyGoals" @workout="openFromRhythm" @guide="section='guide'" @training="section='training';tab='train'" />
     <GuideView v-if="section==='guide' && store.hydrated" />
     <RhythmView ref="plannerView" @bike-trends="openBikeTrends" v-if="section==='rhythm' && store.hydrated" v-model:selected-date="selectedDate" @workout="openFromRhythm" @training="section='training';tab='progress'" />
     <nav v-if="section==='training'" class="tabs training-navigation" aria-label="Training pages">

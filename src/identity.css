@@ -157,17 +157,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (max-width:560px) {
   .time-zone-note { display: none; }
 }
-/* One strong action surface, shared by Today and Train. */
+/* Primary training action. */
 .attention-area { padding: 28px 30px; border-radius: var(--radius-card); background: var(--planner-selected); }
 .attention-area .eyebrow { color: var(--brand-orange); }
 .attention-area h2 { font-size: clamp(26px,3vw,38px); font-weight: 550; line-height: 1.2; margin: 16px 0; }
 .attention-area p { color: var(--text-muted); line-height: 1.6; max-width: 60ch; }
 .attention-area .primary { min-height: 48px; margin: 12px 0 6px; }
-.attention-rule { display: block; color: var(--text-muted); font-size: 11px; line-height: 1.5; margin-top: 20px; max-width: 60ch; }
 .intention-dialog details { margin-top: 18px; }
 .intention-dialog summary { color: var(--brand-lavender); min-height: 44px; padding: 12px 0; cursor: pointer; }
 .intention-dialog details label { margin-top: 16px; }
 .momentum-comparison { font-size: 13px; }
 @media (max-width:560px) { .attention-area { padding: 24px 20px; } .attention-area .primary { width: 100%; } }
 .panel, .day-panel, .rhythm-card, .exercise-card, .history-card, .day-card, .metric-card, .muscle-card, .log-exercise { border: 0; box-shadow: none; }
-.homebase-nav > button.active, .tabs button.active, .guide-index button.selected, .workout-overview button.selected { background: var(--planner-selected); border-color: transparent; color: var(--text); }
+.homebase-nav > button.active, .tabs button.active, .workout-overview button.selected { background: var(--planner-selected); border-color: transparent; color: var(--text); }
