@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { liftingWeek, liftTotals, liftRecords, workoutRecap } from '../src/liftInsights.ts'
-import { afterSet, adjustRest, clock, pairExercises, repeatSession, restFor, restRemaining } from '../src/workoutFlow.ts'
+import { afterSet, adjustRest, clock, firstPendingExercise, repeatSession, restFor, restRemaining } from '../src/workoutFlow.ts'
+import { leaveSuperset, normalizeSupersets, toggleSupersetMember } from '../src/supersets.ts'
+import { canLinkDrop, cleanDropLinks, setPositions } from '../src/dropSets.ts'
+import { changeSetWeight, sessionSets } from '../src/sessionTemplate.ts'
+import { muscleRows } from '../src/metrics.ts'
+import { progression } from '../src/workoutIntelligence.ts'
+import { actualExerciseSummary } from '../src/workoutSummary.ts'
 import { previousSetReference } from '../src/setReference.ts'
 import { completeWorkout } from '../src/workoutDrafts.ts'
 
@@ -95,7 +101,7 @@ test('repeat today keeps only performed movements with fresh identities and pres
     exercise('a',[set('a',15,3,{warmup:true}),set('b'),idle(1),set('skip',20,10,{skipped:true})],{notes:'past',endedAt:'then',skipReason:'time'}),
     exercise('b',[set('x')]),exercise('c',[idle(3)]),
   ],{cycleId:'cycle',scheduledId:'slot',splitId:'push',notes:'old'})
-  pairExercises(source,source.exercises[0],'b')
+  toggleSupersetMember(source.exercises,source.exercises[0],source.exercises[1])
   const original=structuredClone(source)
   const copy=repeatSession(source,current.date)
   assert.notEqual(copy.id,source.id)
@@ -105,8 +111,8 @@ test('repeat today keeps only performed movements with fresh identities and pres
   assert.ok(!copy.cycleId && !copy.splitId && !copy.scheduledId)
   assert.equal(copy.exercises.length,2)
   const [first,second]=copy.exercises
-  assert.equal(first.supersetWith,second.id)
-  assert.equal(second.supersetWith,first.id)
+  assert.ok(first.supersetId)
+  assert.equal(first.supersetId,second.supersetId)
   assert.ok(!first.endedAt && !first.skipReason && !first.notes)
   assert.deepEqual(first.sets.map(s=>[s.weight,s.reps,s.warmup]),[[15,3,true],[50,8,false]])
   assert.ok(first.sets.every(s=>!s.done && !s.skipped && s.rir===null && s.id!=='b'))
@@ -122,26 +128,27 @@ test('supersets alternate with one rest per pair, then end without a dangling ti
   const b=exercise('b',[idle(2),idle(3)])
   const c=exercise('c',[])
   const w=workout('pair',current.date,[a,b,c])
-  pairExercises(w,a,b.id)
-  pairExercises(w,c,b.id)
-  assert.equal(b.supersetWith,a.id)
+  toggleSupersetMember(w.exercises,a,b)
+  assert.equal(b.supersetId,a.supersetId)
   const finish=(ex,i)=>{ex.sets[i].done=true;return afterSet(w,ex,ex.sets[i])}
   assert.deepEqual(finish(a,0),{next:1,rest:false})
   assert.deepEqual(finish(b,0),{next:0,rest:true})
   assert.deepEqual(finish(a,1),{next:1,rest:false})
   assert.deepEqual(finish(b,1),{next:-1,rest:false})
-  pairExercises(w,a,c.id)
-  assert.equal(b.supersetWith,undefined)
-  pairExercises(w,c,'')
-  assert.equal(a.supersetWith,undefined)
-  assert.equal(c.supersetWith,undefined)
+  toggleSupersetMember(w.exercises,a,c)
+  leaveSuperset(w.exercises,b)
+  assert.equal(b.supersetId,undefined)
+  assert.ok(a.supersetId && a.supersetId === c.supersetId)
+  leaveSuperset(w.exercises,c)
+  assert.equal(a.supersetId,undefined)
+  assert.equal(c.supersetId,undefined)
 })
 
 test('timing ignores warmups and handles uneven pairs and ordinary sets',()=>{
   const a=exercise('a',[set('a',30,2,{warmup:true}),idle(0),idle(1)])
   const b=exercise('b',[set('done')])
   const w=workout('uneven',current.date,[a,b])
-  pairExercises(w,a,b.id)
+  toggleSupersetMember(w.exercises,a,b)
   assert.deepEqual(afterSet(w,a,a.sets[0]),{next:-1,rest:false})
   a.sets[1].done=true
   assert.deepEqual(afterSet(w,a,a.sets[1]),{next:-1,rest:true})
@@ -160,6 +167,91 @@ test('rest durations remember off, use clock time and clamp adjustments at zero'
   assert.equal(restRemaining(adjustRest(rest,80000,-15),80000),0)
   assert.equal(restRemaining(rest,260000),0)
   assert.equal(restRemaining(adjustRest(rest,260000,15),260000),15)
+})
+
+test('old reciprocal pairs survive a round trip, allow extra members and keep separate groups intact',()=>{
+  const [a,b,c,d,e,orphan] = ['a','b','c','d','e','orphan'].map(id => exercise(id, [idle(id)]))
+  const rows = [a,b,c,d,e,orphan]
+  a.supersetWith = b.id
+  b.supersetWith = a.id
+  orphan.supersetWith = 'gone'
+  normalizeSupersets(rows)
+  assert.ok(a.supersetId && a.supersetId === b.supersetId)
+  assert.ok(!a.supersetWith && !orphan.supersetId)
+  toggleSupersetMember(rows, c, a)
+  toggleSupersetMember(rows, d, e)
+  toggleSupersetMember(rows, c, d)
+  assert.equal(c.supersetId, a.supersetId)
+  assert.notEqual(c.supersetId, d.supersetId)
+  toggleSupersetMember(rows, c, a)
+  assert.ok(!a.supersetId && b.supersetId === c.supersetId)
+  leaveSuperset(rows, c)
+  assert.ok(!b.supersetId && !c.supersetId && d.supersetId === e.supersetId)
+  const saved = JSON.parse(JSON.stringify(rows))
+  normalizeSupersets(saved)
+  assert.deepEqual(saved, rows)
+})
+
+test('a three-movement superset waits through chained drops and rests only between rounds',()=>{
+  const a = exercise('a',[idle('a1'),{...idle('drop1'),dropFrom:'a1'},{...idle('drop2'),dropFrom:'drop1'},idle('a2'),idle('a3')])
+  const b = exercise('b',[idle('b1'),idle('b2')])
+  const c = exercise('c',[idle('c1'),{...idle('c2'),skipped:true}])
+  const rows = [a, exercise('outside',[]), b, c]
+  const w = workout('group',current.date,rows)
+  toggleSupersetMember(rows,a,c)
+  toggleSupersetMember(rows,a,b)
+  const finish=(ex,i)=>{ex.sets[i].done=true;return afterSet(w,ex,ex.sets[i])}
+  assert.deepEqual(finish(a,0),{next:-1,rest:false})
+  assert.equal(firstPendingExercise(w),0)
+  assert.deepEqual(finish(a,1),{next:-1,rest:false})
+  assert.deepEqual(finish(a,2),{next:2,rest:false})
+  assert.equal(firstPendingExercise(w),2)
+  assert.deepEqual(finish(b,0),{next:3,rest:false})
+  assert.deepEqual(finish(c,0),{next:0,rest:true})
+  assert.deepEqual(finish(a,3),{next:2,rest:false})
+  assert.deepEqual(finish(b,1),{next:0,rest:true})
+  assert.deepEqual(finish(a,4),{next:-1,rest:false})
+  assert.equal(firstPendingExercise(w),-1)
+})
+
+test('drop links, prior numbers, independent loads and credits follow the actual parent set',()=>{
+  const sets=[set('a',50,8),set('b',35,6,{dropFrom:'a'}),set('c',20,5,{dropFrom:'b'}),set('d',50,8)]
+  const ex=exercise('lift',sets)
+  const past=workout('past','2026-12-08',[ex])
+  assert.deepEqual(setPositions(sets).map(p=>[p.number,p.drop]), [[1,0],[1,1],[1,2],[2,0]])
+  assert.equal(canLinkDrop(sets,0),false)
+  assert.equal(canLinkDrop([set('w',15,6,{warmup:true}),sets[0]],1),false)
+  assert.equal(canLinkDrop([set('s',15,6,{skipped:true}),sets[0]],1),false)
+  assert.deepEqual(liftTotals(past),{sets:2,reps:27,volume:1110})
+  const muscles=muscleRows({library:[],history:[past]},new Date(past.date+'T12:00:00'))
+  assert.equal(muscles.find(m=>m.muscle==='Back').direct,2)
+  assert.equal(muscles.find(m=>m.muscle==='Biceps').partial,1)
+  assert.match(actualExerciseSummary(ex,'lb').work,/8 · 50 lb → drop 6 · 35 lb → drop 5 · 20 lb/)
+  assert.equal(progression({...ex,repMin:6,repMax:12},[past],ex,'lb',current.date).load,50)
+  const copy=repeatSession(past,current.date)
+  const next=copy.exercises[0]
+  assert.equal(next.sets[1].dropFrom,next.sets[0].id)
+  assert.equal(next.sets[2].dropFrom,next.sets[1].id)
+  assert.equal(previousSetReference([past],copy,next,2).set.id,'c')
+  changeSetWeight(next.sets,0,55)
+  changeSetWeight(next.sets,1,30)
+  assert.deepEqual(next.sets.map(s=>s.weight),[55,30,20,55])
+  const planned=sessionSets([past],ex,'lb',current.date,3,55,9)
+  assert.deepEqual(planned.map(s=>s.weight),[55,35,20,55,55])
+  assert.equal(planned[2].dropFrom,planned[1].id)
+  next.sets.splice(1,1)
+  cleanDropLinks(next.sets)
+  assert.ok(!next.sets[1].dropFrom)
+  assert.equal(previousSetReference([past],copy,next,1).set.id,'d')
+  const warm=structuredClone(sets)
+  warm[0].warmup=true
+  cleanDropLinks(warm)
+  assert.ok(!warm[1].dropFrom && warm[2].dropFrom==='b')
+  const partial = workout('partial',past.date,[exercise('lift',[
+    set('base',50,8,{done:false,skipped:true}),set('drop',30,5,{dropFrom:'base'}),
+  ])])
+  const alone = sessionSets([partial],ex,'lb',current.date,1,0,8)
+  assert.deepEqual(alone.map(s=>[s.dropFrom,s.weight,s.reps]),[[undefined,30,5]])
 })
 
 test('unloaded external sets do not get bodyweight labels or rep records', async()=>{

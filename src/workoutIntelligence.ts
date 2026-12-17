@@ -26,9 +26,10 @@ export function recentExerciseSetups(history: Workout[], exercise: LoggedExercis
 
 export function progression(exercise: Exercise, history: Workout[], setup: Setup, unit: string, date: string, excludeId?: string) {
   const sessions = exerciseHistory(history, { ...setup, exerciseId: exercise.id }, date, excludeId)
-  const previous = sessions.find(s => s.comparable && s.workout.unit === unit && s.exercise.sets.some(x => x.done && !x.warmup && !x.skipped))
+  const mainWork = (s: LoggedSet) => s.done && !s.warmup && !s.skipped && !s.dropFrom
+  const previous = sessions.find(s => s.comparable && s.workout.unit === unit && s.exercise.sets.some(mainWork))
   if (!previous) return { label: 'Start conservatively with this setup', reason:'No comparable completed working sets are recorded yet.', reps: exercise.repMin || 6, load: 0 }
-  const work = previous.exercise.sets.filter(s => s.done && !s.warmup && !s.skipped)
+  const work = previous.exercise.sets.filter(mainWork)
   const min = Math.min(...work.map(s => s.reps)), max = Math.max(...work.map(s => s.reps))
   const load = work.at(-1)!.weight
   if (work.some(s => typeof s.rir !== 'number' || !Number.isFinite(s.rir))) return { label: 'Repeat; log RIR to refine progression', reason:'The last session has missing RIR, so repeat before increasing.', reps: max, load }
@@ -70,6 +71,10 @@ export function exerciseSetProgress(exercise: LoggedExercise) {
 export function workoutProgress(workout: Workout) {
   const sets = workout.exercises.flatMap(e => e.sets).filter(s => !s.warmup)
   return { total: sets.length, completed: sets.filter(s => s.done && !s.skipped).length, resolved: sets.filter(s => s.done || s.skipped).length }
+}
+
+export function entryUnit(workout: Workout) {
+  return workout.exercises.some(ex => ex.sets.some(s => s.dropFrom)) ? 'entries' : 'sets'
 }
 
 

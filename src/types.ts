@@ -24,7 +24,7 @@ export interface PlanItem { id: string; exerciseId: string; sets: number; reps: 
 export interface Split { id: string; name: string; items: PlanItem[] }
 export interface Plan { name: string; startDate: string; weeks: number; days: string[]; splits: Split[] }
 export interface Cycle extends Plan { id: string; appliedAt: string; effectiveFrom?: string; previousCycleId?: string; cycleGroupId?: string }
-export interface LoggedSet { id: string; weight: number; reps: number; rir: number | null; warmup: boolean; done: boolean; skipped?: boolean }
+export interface LoggedSet { id: string; weight: number; reps: number; rir: number | null; warmup: boolean; done: boolean; skipped?: boolean; dropFrom?: string }
 export interface LoggedExercise {
   id: string
   exerciseId: string
@@ -39,7 +39,8 @@ export interface LoggedExercise {
   substitutedFrom?: string
   endedAt?: string
   skipReason?: string
-  supersetWith?: string
+  supersetId?: string
+  supersetWith?: string // Previous versions stored reciprocal exercise IDs.
   sets: LoggedSet[]
 }
 export interface Workout {

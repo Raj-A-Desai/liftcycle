@@ -3,6 +3,8 @@ import { isBikeRide } from './bike'
 import { mergeCloudState } from './cloudMerge'
 import { availableSplits, restoreUnloadedSplits, splitMovements } from './splitDraft'
 import { repeatSession } from './workoutFlow'
+import { normalizeSupersets } from './supersets'
+import { cleanDropLinks, workingSetGroups } from './dropSets'
 import { activateWorkoutDraft, completeWorkout, findWorkoutDraft, resolveSkippedDraft, workoutDrafts } from './workoutDrafts'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
@@ -97,8 +99,10 @@ export const useLiftStore = defineStore('liftcycle', () => {
     for (const workout of [...merged.history, ...merged.pausedDrafts, ...(merged.draft ? [merged.draft] : [])]) {
       workout.status = workout.status === 'skipped' ? 'skipped' : 'completed'
       workout.exercises ??= []
+      normalizeSupersets(workout.exercises)
       for (const exercise of workout.exercises) {
         exercise.sets ??= []
+        cleanDropLinks(exercise.sets)
         for (const set of exercise.sets) {
           set.skipped = Boolean(set.skipped)
           if (set.skipped) { set.done = false; set.rir = null }
@@ -558,7 +562,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
     state.value.history.forEach(w => {
       const d = new Date(w.date + 'T12:00:00')
       if (d < start || d >= end || w.status === 'skipped') return
-      w.exercises.forEach(ex => ex.sets.filter(s => s.done && !s.warmup && !s.skipped).forEach(() => {
+      w.exercises.forEach(ex => workingSetGroups(ex.sets).filter(group => group.some(s => s.done && !s.skipped)).forEach(() => {
         Object.entries(ex.credits || {}).forEach(([muscle, credit]) => {
           totals[muscle] ??= { direct: 0, partial: 0 }
           if (credit >= 1) totals[muscle].direct += credit

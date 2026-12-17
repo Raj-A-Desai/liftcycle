@@ -2,15 +2,17 @@ import { isCompletedSession } from './metrics.ts'
 import { shiftDay, weekFor } from './rhythm.ts'
 import type { LoggedExercise, LoggedSet, Workout } from './types.ts'
 import { exerciseHistory } from './workoutIntelligence.ts'
+import { workingSetGroups } from './dropSets.ts'
 
-export const workSets = (ex: LoggedExercise) => ex.sets.filter(s =>
+const performed = (s: LoggedSet) =>
   s.done && !s.warmup && !s.skipped && Number.isFinite(s.reps) && s.reps > 0 &&
-  Number.isFinite(s.weight) && s.weight >= 0)
+  Number.isFinite(s.weight) && s.weight >= 0
+export const workSets = (ex: LoggedExercise) => ex.sets.filter(performed)
 
 export function liftTotals(workout: Workout) {
   const sets = workout.exercises.flatMap(workSets)
   return {
-    sets: sets.length,
+    sets: workout.exercises.reduce((n, ex) => n + workingSetGroups(ex.sets).filter(group => group.some(performed)).length, 0),
     reps: sets.reduce((sum, set) => sum + set.reps, 0),
     // The entered load is authoritative. Never guess body weight or how many
     // implements were used, even if the exercise records weight per hand.
@@ -66,7 +68,8 @@ function lineup(workout: Workout) {
     const sets = workSets(ex)
     if (!sets.length) return []
     return [JSON.stringify([ex.exerciseId, normalize(ex.equipment), normalize(ex.variation),
-      ex.loadMode, ex.loadBasis, ex.unilateral, sets.length, sets.filter(s => s.weight === 0).length])]
+      ex.loadMode, ex.loadBasis, ex.unilateral, workingSetGroups(ex.sets).map(group => group.filter(performed).length).filter(Boolean),
+      sets.filter(s => s.weight === 0).length])]
   }).sort().join('|')
 }
 

@@ -24,7 +24,9 @@ Use **Import JSON** after signing in and select the existing LiftCycle export. I
 
 Open **Train** to start or resume a workout and set a weekly session goal. A streak counts consecutive weeks that reach the current goal. The current week stays open through Saturday. **History** lets you filter by week, search by movement, and repeat a session as a separate workout today.
 
-In the logger, tap **Last** to copy a set's prior weight and reps. Open the set number to mark a warmup, skip, or remove a set. Pair movements under **Options** to alternate their working sets. The in-app rest timer starts at 90 seconds by default and remembers the duration for each exercise. During a superset it waits until the end of a round. The active countdown stays in the current browser tab.
+In the logger, tap **Last** to copy a set's prior weight and reps. Tap a set number and choose **Drop set** to link it to the working set directly above. **+ Drop set** adds another stage at the end. Each stage keeps its own load and reps. A chain earns one working-set credit, and every completed stage contributes reps and volume.
+
+Under **Options → Superset**, select the movements to alternate. The logger follows workout order, finishes any linked drops before switching movements, and rests between rounds. The timer defaults to 90 seconds and remembers each exercise's duration. The active countdown stays in the current browser tab.
 
 Recaps count completed working sets. Volume uses the entered load times reps, counting per-hand entries once. Personal records require prior work with the same equipment, variation, units and load settings. Session comparisons also match the exercise lineup and working set counts.
 

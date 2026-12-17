@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { adjustRest, clock, pendingWork, restRemaining, type Rest } from '../workoutFlow'
+import { adjustRest, afterSet, clock, restRemaining, type Rest } from '../workoutFlow'
 import type { Workout } from '../types'
 
 const props = defineProps<{ workout: Workout }>()
@@ -22,8 +22,10 @@ const percent = computed(() => timer.value && remaining.value ?
 
 watch(() => {
   const rest = timer.value
-  return !rest || (rest.workoutId === props.workout.id && props.workout.exercises.some(ex => ex.sets.some(pendingWork)) && props.workout.exercises.some(ex =>
-    ex.sets.some(s => s.id === rest.setId && s.done && !s.skipped && !s.warmup)))
+  return !rest || (rest.workoutId === props.workout.id && props.workout.exercises.some(ex => {
+    const set = ex.sets.find(s => s.id === rest.setId)
+    return set && afterSet(props.workout, ex, set).rest
+  }))
 }, valid => { if (!valid) timer.value = null }, { immediate: true })
 
 watch(timer, rest => {

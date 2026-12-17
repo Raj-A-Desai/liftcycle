@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
+import { toggleSupersetMember } from '../src/supersets.ts'
 const copy=v=>JSON.parse(JSON.stringify(v))
 const key='liftcycle-state-v3',dirty=key+':unsynced'
 const memory=()=>{const values=new Map();return {getItem:k=>values.get(k)??null,setItem:(k,v)=>values.set(k,String(v)),removeItem:k=>values.delete(k)}}
@@ -226,6 +227,39 @@ function configuredLegs() {
   return state
 }
 const emptySplit=(date='2026-10-01')=>({id:'placeholder',name:'Legs',date,unit:'lb',splitId:'legs',kind:'freeform',notes:'Keep these notes',exercises:[]})
+
+test('a restored split carries drop links and old supersets across devices and into the next workout',async t=>{
+  const before=copy(server)
+  t.after(()=>Object.assign(server,before))
+  server.state=configuredLegs()
+  const past=server.state.history[0].exercises
+  const first=past[0]
+  first.supersetWith='old-partner'
+  past.push({...server.state.library[1],id:'old-partner',exerciseId:server.state.library[1].id,
+    supersetWith:first.id,sets:[{...first.sets[1],id:'partner-work'}]})
+  first.sets.push({...first.sets[1],id:'drop',dropFrom:'work',weight:25})
+  const phone=device()
+  phone.store.state.draft=emptySplit()
+  await phone.store.setSession()
+  const exercises=phone.store.state.draft.exercises
+  assert.ok(exercises[0].supersetId && exercises[0].supersetId===exercises[1].supersetId)
+  assert.equal(exercises[0].sets[2].dropFrom,exercises[0].sets[1].id)
+  toggleSupersetMember(exercises,exercises[0],exercises[2])
+  exercises.forEach(ex=>ex.sets.forEach(s=>{s.done=true}))
+  await phone.store.pushCloud()
+  const desktop=device()
+  await desktop.store.setSession()
+  assert.deepEqual(copy(desktop.store.state.draft.exercises),copy(exercises))
+  desktop.store.saveDraft()
+  await desktop.store.pushCloud()
+  await use(phone).pullCloudOrSeed()
+  const next=phone.store.startWorkout('2026-10-08','legs')
+  const [a,b,c,d]=next.exercises
+  assert.ok(a.supersetId && a.supersetId===b.supersetId && b.supersetId===c.supersetId && !d.supersetId)
+  assert.equal(a.sets[2].dropFrom,a.sets[1].id)
+  assert.equal(a.sets[2].weight,25)
+  assert.notEqual(a.sets[2].dropFrom,exercises[0].sets[1].id)
+})
 
 test('a blank browser has no usable splits and cannot accidentally open an empty Legs workout',()=>{
   const d=device(), store=d.store

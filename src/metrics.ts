@@ -1,4 +1,5 @@
 import type { LiftCycleState, Workout } from './types'
+import { workingSetGroups } from './dropSets.ts'
 
 export const MUSCLE_GROUPS = [
   'Chest', 'Upper chest', 'Back', 'Lats', 'Traps', 'Lower back',
@@ -68,8 +69,8 @@ export function muscleRows(state: LiftCycleState, anchor: Date): MuscleRow[] {
   for (const workout of state.history) {
     if (workout.date < start || workout.date >= end || workout.status === 'skipped') continue
     for (const ex of workout.exercises) {
-      for (const set of ex.sets) {
-        if (!set.done || set.warmup || set.skipped) continue
+      for (const group of workingSetGroups(ex.sets)) {
+        if (!group.some(set => set.done && !set.skipped)) continue
         for (const [muscle, rawCredit] of Object.entries(ex.credits || {})) {
           const credit = Number(rawCredit)
           if (!Number.isFinite(credit) || credit <= 0) continue

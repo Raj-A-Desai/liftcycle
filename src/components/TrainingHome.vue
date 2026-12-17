@@ -7,7 +7,7 @@ import { cycleOn } from '../planning'
 import { actualExerciseSummary } from '../workoutSummary'
 import { isCompletedSession, muscleRows } from '../metrics'
 import { liftingWeek, workoutRecap } from '../liftInsights'
-import { workoutProgress } from '../workoutIntelligence'
+import { entryUnit, workoutProgress } from '../workoutIntelligence'
 import BikeTrends from './BikeTrends.vue'
 import CycleArchive from './CycleArchive.vue'
 import WorkoutReminders from './WorkoutReminders.vue'
@@ -85,7 +85,7 @@ const otherSessions = computed(() => upcoming.value.slice(resume.value ? 0 : 1, 
           <div class="eyebrow">{{ resume ? 'In progress' : next ? (next.date === today ? 'Today' : 'Up next') : ended ? 'Cycle complete' : 'Strength training' }}</div>
           <h1>{{ resume?.name || next?.split.name || (recent ? 'Train your way' : 'Start lifting') }}</h1>
           <p v-if="resume && !resume.exercises.length">Draft saved · No exercises loaded</p>
-          <p v-else-if="resume">{{ workoutProgress(resume).completed }} of {{ workoutProgress(resume).total }} working sets logged</p>
+          <p v-else-if="resume">{{ workoutProgress(resume).completed }} of {{ workoutProgress(resume).total }} working {{ entryUnit(resume) }} logged</p>
           <p v-else-if="next">{{ dayLabel(next.date) }} · {{ next.split.items.length }} exercises</p>
           <p v-else>{{ ended ? 'Continue your cycle below or lift on your own.' : hasSplits ? 'Choose a split or build a workout as you go.' : 'You can also start an empty workout and add exercises as you go.' }}</p>
           <div class="launch-actions">

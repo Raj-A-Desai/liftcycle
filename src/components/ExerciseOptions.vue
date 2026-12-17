@@ -3,11 +3,16 @@ import { computed } from 'vue'
 import type { LoggedExercise, Workout } from '../types'
 import { useLiftStore } from '../store'
 import { recentExerciseSetups } from '../workoutIntelligence'
-import { pairExercises } from '../workoutFlow'
+import { leaveSuperset, supersetGroups, toggleSupersetMember } from '../supersets'
 
 const props = defineProps<{ exercise: LoggedExercise; workout: Workout; readOnly: boolean }>()
 const emit = defineEmits<{ close: []; skip: []; remove: [] }>()
 const store = useLiftStore()
+const groups = computed(() => supersetGroups(props.workout.exercises))
+const members = computed(() => groups.value.get(props.exercise.supersetId ?? '') ?? [])
+function otherGroup(other: LoggedExercise) {
+  return !!(other.supersetId && props.exercise.supersetId && other.supersetId !== props.exercise.supersetId)
+}
 const setups = computed(() => props.readOnly ? [] :
   recentExerciseSetups(store.state.history, props.exercise, props.workout.date, props.workout.id))
 const same = (a?: string, b?: string) =>
@@ -31,14 +36,22 @@ function selectSetup(setup: Pick<LoggedExercise, 'equipment' | 'variation'>) {
       </div>
     </div>
     <div class="session-setup">
-      <label v-if="workout.exercises.length>1 && !readOnly">Superset with
-        <select :value="exercise.supersetWith || ''" @change="pairExercises(workout, exercise, ($event.target as HTMLSelectElement).value)">
-          <option value="">No superset</option>
-          <option v-for="other in workout.exercises.filter(e=>e.id!==exercise.id && (!e.supersetWith || e.supersetWith===exercise.id))"
-            :key="other.id" :value="other.id">{{ other.name }}</option>
-        </select>
-        <small v-if="exercise.supersetWith">Alternate working sets and rest after each pair.</small>
-      </label>
+      <details v-if="workout.exercises.length>1 && !readOnly" class="superset-picker">
+        <summary>Superset <span>{{ members.length ? members.length+' movements' : 'Choose movements' }}</span></summary>
+        <fieldset>
+          <legend>Alternate {{ exercise.name }} with</legend>
+          <label v-for="other in workout.exercises.filter(e => e.id !== exercise.id)" :key="other.id">
+            <input type="checkbox" :checked="!!other.supersetId && other.supersetId === exercise.supersetId"
+              :disabled="otherGroup(other)" @change="toggleSupersetMember(workout.exercises, exercise, other)" />
+            <span>{{ other.name }}
+              <small v-if="otherGroup(other)">In another superset</small>
+              <small v-else-if="!exercise.supersetId && other.supersetId">Join this group of {{ groups.get(other.supersetId)?.length }}</small>
+            </span>
+          </label>
+        </fieldset>
+        <p v-if="members.length">One working set per movement, in workout order. Rest after the round.</p>
+        <button v-if="members.length" type="button" class="text-btn" @click="leaveSuperset(workout.exercises, exercise)">Leave superset</button>
+      </details>
       <div class="session-variation">
         <label>Equipment<input v-model="exercise.equipment" :disabled="readOnly" list="workout-equipment" placeholder="Choose equipment" /></label>
         <label>Variation<input v-model="exercise.variation" :disabled="readOnly" placeholder="Grip, bench angle…" /></label>

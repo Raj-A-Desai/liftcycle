@@ -3,6 +3,7 @@ import { cycleOn, plannedSplit } from './planning.ts'
 import { sessionSets } from './sessionTemplate.ts'
 import { progression } from './workoutIntelligence.ts'
 import { workoutDrafts } from './workoutDrafts.ts'
+import { normalizeSupersets } from './supersets.ts'
 import type { LiftCycleState, LoggedExercise, Split, Workout } from './types.ts'
 
 // The initial local state has split names even before any exercises arrive.
@@ -21,7 +22,10 @@ export function availableSplits(state: LiftCycleState, date: string): Split[] {
 }
 
 export function splitMovements(state: LiftCycleState, split: Split, date: string, unit: string) {
-  return split.items.flatMap(item => {
+  const previous = state.history.filter(w => w.splitId === split.id && w.date <= date && w.status !== 'skipped' && w.exercises.length)
+    .reverse().sort((a, b) => b.date.localeCompare(a.date))[0]
+  const priorMovements = [...(previous?.exercises ?? [])]
+  const movements = split.items.flatMap(item => {
     const ex = state.library.find(e => e.id === item.exerciseId)
     if (!ex) return []
     const movement: LoggedExercise = {
@@ -31,8 +35,13 @@ export function splitMovements(state: LiftCycleState, split: Split, date: string
     }
     const next = progression(ex, state.history, movement, unit, date)
     movement.sets = sessionSets(state.history, movement, unit, date, item.sets || 2, next.load, next.reps)
+    const match = priorMovements.findIndex(prior => prior.exerciseId === movement.exerciseId &&
+      prior.equipment === movement.equipment && prior.variation === movement.variation)
+    if (match >= 0) movement.supersetId = priorMovements.splice(match, 1)[0].supersetId
     return [movement]
   })
+  normalizeSupersets(movements)
+  return movements
 }
 
 export function restoreSplit(state: LiftCycleState, draft: Workout) {
@@ -56,7 +65,10 @@ export function restoreSplit(state: LiftCycleState, draft: Workout) {
   // same row keys so an optimistic merge cannot double every exercise and set.
   for (const [i, ex] of draft.exercises.entries()) {
     ex.id = `${draft.id}-restored-${i}-${ex.exerciseId}`
-    ex.sets.forEach((s, j) => { s.id = `${ex.id}-${j}` })
+    ex.sets.forEach((s, j) => {
+      s.id = `${ex.id}-${j}`
+      if (s.dropFrom) s.dropFrom = ex.sets[j - 1].id
+    })
   }
 }
 

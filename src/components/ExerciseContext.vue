@@ -5,7 +5,7 @@ import { useLiftStore } from '../store'
 import { exerciseHistory, progression, exerciseTrend } from '../workoutIntelligence'
 import { actualExerciseSummary } from '../workoutSummary'
 import { workSets, loadLabel } from '../liftInsights'
-import { freshSet } from '../sessionTemplate'
+import { copySetSequence } from '../sessionTemplate'
 import { formatDate } from '../rhythm'
 
 const props = defineProps<{ exercise: LoggedExercise; workout: Workout; historical?: boolean }>()
@@ -25,7 +25,7 @@ const target = computed(() => {
   const s = suggestion.value
   if (!s) return null
   if (previous.value) {
-    const sets = workSets(previous.value.exercise)
+    const sets = workSets(previous.value.exercise).filter(set => !set.dropFrom)
     if (new Set(sets.map(s => s.weight)).size > 1) return 'Repeat last loads'
     if (sets.some(s => !Number.isFinite(s.rir)) && new Set(sets.map(s => s.reps)).size > 1) return 'Repeat last reps'
   }
@@ -44,7 +44,7 @@ const historyBars = computed(() => {
 const canCopy = computed(() => !props.historical && !props.exercise.sets.some(s => s.done || s.skipped || s.rir != null))
 function useSets(ex: LoggedExercise) {
   if (!canCopy.value || !matching.value.some(s=>s.exercise.id===ex.id)) return
-  props.exercise.sets = ex.sets.filter(s => s.done && !s.skipped).map(s => freshSet(s.weight,s.reps,s.warmup))
+  props.exercise.sets = copySetSequence(ex.sets.filter(s => s.done && !s.skipped))
   if (detail.value) detail.value.open = false
 }
 const shortDate = (date: string) => formatDate(date,{month:'short',day:'numeric'})
@@ -77,7 +77,7 @@ const shortDate = (date: string) => formatDate(date,{month:'short',day:'numeric'
           <p>{{ [session.exercise.equipment,session.exercise.variation,session.exercise.loadBasis==='per-hand'?'per hand':''].filter(Boolean).join(' · ') || 'Setup not recorded' }}</p>
           <p v-if="session.exercise.substitutedFrom">Substituted for {{ session.exercise.substitutedFrom }}</p>
           <div v-for="set in session.exercise.sets" :key="set.id" class="past-set" :class="{warmup:set.warmup}">
-            <span>{{ set.warmup?'Warmup':'Working' }}</span><strong>{{ loadLabel(set.weight,session.workout.unit,session.exercise.loadMode) }} × {{ set.reps }}</strong>
+            <span>{{ set.warmup ? 'Warmup' : set.dropFrom ? 'Drop set' : 'Working' }}</span><strong>{{ loadLabel(set.weight,session.workout.unit,session.exercise.loadMode) }} × {{ set.reps }}</strong>
             <small>{{ set.skipped?'Skipped':!set.done?'Unfinished':set.warmup?'Completed':set.rir==null?'RIR not recorded':set.rir+' RIR' }}</small>
           </div>
           <p v-if="session.exercise.endedAt" class="muted">Remaining working sets skipped. {{ session.exercise.skipReason }}</p>

@@ -13,11 +13,13 @@ import ExerciseOptions from './components/ExerciseOptions.vue'
 import WorkoutSets from './components/WorkoutSets.vue'
 import WorkoutRecap from './components/WorkoutRecap.vue'
 import RestTimer from './components/RestTimer.vue'
-import { afterSet, clock, pairExercises, pendingWork, restChoices, restFor } from './workoutFlow'
+import { afterSet, clock, firstPendingExercise, restChoices, restFor } from './workoutFlow'
+import { leaveSuperset, supersetGroups } from './supersets'
+import { cleanDropLinks } from './dropSets'
 import { liftTotals } from './liftInsights'
 import ExerciseContext from './components/ExerciseContext.vue'
 import { freshSet, previousWarmups } from './sessionTemplate'
-import { exerciseSetProgress, skipRemainingSets, undoSkipRemaining, workoutProgress } from './workoutIntelligence'
+import { entryUnit, exerciseSetProgress, skipRemainingSets, undoSkipRemaining, workoutProgress } from './workoutIntelligence'
 import type { SkipUndo } from './workoutIntelligence'
 import HomebaseBrand from './components/HomebaseBrand.vue'
 import AmbientAtmosphere from './components/AmbientAtmosphere.vue'
@@ -216,10 +218,13 @@ function startSelectedSplit(event: Event) {
   select.value=''
 }
 
-function addSet(exIndex: number, warmup = false) {
+function addSet(exIndex: number, kind: 'work' | 'warmup' | 'drop' = 'work') {
   const ex = store.state.draft?.exercises[exIndex]; if (!ex || isViewingCompleted.value) return
-  const last = ex.sets.filter(s => s.warmup === warmup).at(-1)
+  const warmup = kind === 'warmup'
+  const last = kind === 'drop' ? ex.sets.at(-1) : ex.sets.filter(s => s.warmup === warmup && !s.dropFrom).at(-1)
+  if (kind === 'drop' && (!last || last.warmup || last.skipped)) return
   const set = freshSet(last?.weight ?? 0, last?.reps ?? 8, warmup)
+  if (kind === 'drop' && last) set.dropFrom = last.id
   const firstWork = ex.sets.findIndex(s => !s.warmup)
   if (warmup && firstWork >= 0) ex.sets.splice(firstWork, 0, set)
   else ex.sets.push(set)
@@ -232,6 +237,7 @@ function removeSet(exIndex: number, setIndex: number) {
   if (!ex || !set) return
   if (set.done && !window.confirm('Remove this completed set? This changes your workout log.')) return
   ex.sets.splice(setIndex, 1)
+  cleanDropLinks(ex.sets)
   delete skipUndos[ex.id]
 }
 function resumeActiveDraft() {
@@ -284,9 +290,23 @@ async function revealNextSet() {
   const covered = row.getBoundingClientRect().bottom - footer.getBoundingClientRect().top
   if (covered > 0) card.scrollBy({top:covered + 10,behavior:reducedMotion.value==='reduce'?'instant':'smooth'})
 }
-function partner(ex: LoggedExercise) {
-  return activeWorkout.value?.exercises.find(e => e.id === ex.supersetWith)
-}
+const supersetPositions = computed(() => {
+  const exercises = activeWorkout.value?.exercises ?? []
+  const positions = new Map<string, { label: string; next: LoggedExercise }>()
+  let number = 0
+  for (const group of supersetGroups(exercises).values()) {
+    number++
+    group.forEach((ex, i) => positions.set(ex.id, {
+      label: `Superset ${number} · ${i + 1} of ${group.length}`,
+      next: group[(i + 1) % group.length],
+    }))
+  }
+  return positions
+})
+const activeSuperset = computed(() => {
+  const ex = activeWorkout.value?.exercises[currentExercise.value]
+  return ex && supersetPositions.value.get(ex.id)
+})
 
 const exercisePickerOpen = ref(false)
 const exerciseSearch = ref('')
@@ -326,7 +346,7 @@ function removeDraftExercise(index:number) {
   const ex=draft.exercises[index]
   if(!ex)return
   if(ex.sets.some(s=>s.done)&&!window.confirm(`Remove ${ex.name} and its logged sets from this workout?`))return
-  pairExercises(draft,ex,'')
+  leaveSuperset(draft.exercises, ex)
   draft.exercises.splice(index,1)
   delete skipUndos[ex.id]
   currentExercise.value=-1
@@ -389,12 +409,13 @@ const skipUndos = reactive<Record<string,SkipUndo>>({})
 watch(()=>store.state.draft?.exercises.length,length=>{currentExercise.value=Math.min(currentExercise.value,Math.max(0,(length || 1)-1))})
 const sessionProgress = computed(()=>activeWorkout.value ? workoutProgress(activeWorkout.value) : {total:0,completed:0,resolved:0})
 const sessionTotals = computed(()=>activeWorkout.value ? liftTotals(activeWorkout.value) : null)
+const progressUnit = computed(() => activeWorkout.value ? entryUnit(activeWorkout.value) : 'sets')
 const canRestoreSplit = computed(() => {
   const draft = store.state.draft
   return draft?.splitId && !draft.exercises.length && !store.state.history.some(w=>w.id===draft.id)
     && store.workoutSplitsForDate(draft.date).some(s=>s.id===draft.splitId)
 })
-const firstPending = computed(() => activeWorkout.value?.exercises.findIndex(ex=>ex.sets.some(pendingWork)) ?? -1)
+const firstPending = computed(() => activeWorkout.value ? firstPendingExercise(activeWorkout.value) : -1)
 const exerciseSegments = computed(() => activeWorkout.value?.exercises.map(ex => ({
   id: ex.id, name: ex.name, ...exerciseSetProgress(ex),
 })) ?? [])
@@ -433,7 +454,8 @@ function saveWorkout() {
     return
   }
   const remaining = sessionProgress.value.total - sessionProgress.value.resolved
-  if (remaining > 0 && !window.confirm(`Finish workout? ${remaining} unfinished working ${remaining === 1 ? 'set will' : 'sets will'} be marked skipped.`)) return
+  const unit = remaining === 1 ? (progressUnit.value === 'entries' ? 'entry' : 'set') : progressUnit.value
+  if (remaining > 0 && !window.confirm(`Finish workout? ${remaining} unfinished working ${unit} will be marked skipped.`)) return
   const id = store.state.draft.id
   restTimer.value?.start('',0)
   store.saveDraft()
@@ -703,14 +725,14 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
                 <button v-for="(segment,i) in exerciseSegments" :key="segment.id" type="button"
                   :class="{selected:currentExercise===i,complete:segment.total>0&&segment.completed===segment.total}"
                   :aria-current="currentExercise===i?'step':undefined"
-                  :aria-label="`${segment.name}: ${segment.completed} of ${segment.total} working sets completed`"
+                  :aria-label="`${segment.name}: ${segment.completed} of ${segment.total} working ${progressUnit} completed`"
                   :title="`${segment.name}: ${segment.completed} / ${segment.total} complete`"
                   @click="chooseExercise(i)">
                   <span class="workout-segment-fill" :style="{width:(segment.total?segment.completed/segment.total*100:0)+'%'}"></span>
                   <span v-if="segment.skipped" class="workout-segment-skipped" :style="{left:(segment.total?segment.completed/segment.total*100:0)+'%',width:(segment.total?segment.skipped/segment.total*100:0)+'%'}"></span>
                 </button>
               </div>
-              <span class="workout-progress-count" aria-live="polite">{{ sessionProgress.completed }} / {{ sessionProgress.total }} sets</span>
+              <span class="workout-progress-count" aria-live="polite">{{ sessionProgress.completed }} / {{ sessionProgress.total }} {{ progressUnit }}</span>
             </div>
           </div>
         </div>
@@ -723,7 +745,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
               <button type="button" class="overview-link" @click="chooseExercise(-1)"><span>⌂</span>Session overview</button>
               <button v-for="(ex,i) in activeWorkout.exercises" :key="ex.id" :class="{selected:currentExercise===i}" :aria-pressed="currentExercise===i" @click="chooseExercise(i)">
                 <span>{{ String(i+1).padStart(2,'0') }}</span>{{ ex.name }}
-                <small>{{ exerciseSegments[i].completed }} / {{ exerciseSegments[i].total }} sets<template v-if="partner(ex)"> · Superset</template></small>
+                <small>{{ exerciseSegments[i].completed }} / {{ exerciseSegments[i].total }} {{ progressUnit }}<template v-if="ex.supersetId"> · {{ supersetPositions.get(ex.id)?.label }}</template></small>
               </button>
             </nav>
           </aside>
@@ -739,7 +761,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           <template v-else>
             <div class="eyebrow">{{ formatDate(activeWorkout.date,{weekday:'short',month:'short',day:'numeric',year:'numeric'}) }} · {{ activeWorkout.exercises.length }} exercises</div>
             <h2>Session overview</h2>
-            <p v-if="sessionTotals && sessionProgress.completed">{{ sessionProgress.completed }} working sets · {{ sessionTotals.reps }} reps<template v-if="sessionTotals.volume"> · {{ sessionTotals.volume.toLocaleString() }} {{ activeWorkout.unit }} volume</template></p>
+            <p v-if="sessionTotals && sessionProgress.completed">{{ sessionTotals.sets }} working {{ sessionTotals.sets===1 ? 'set' : 'sets' }} · {{ sessionTotals.reps }} reps<template v-if="sessionTotals.volume"> · {{ sessionTotals.volume.toLocaleString() }} {{ activeWorkout.unit }} volume</template></p>
             <p v-else-if="activeWorkout.repeatedFrom">Fresh sets from a previous workout. Your schedule stays in place.</p>
             <p v-else-if="activeWorkout.exercises.length">Choose any exercise to start. Your sets save as you go.</p>
           </template>
@@ -754,7 +776,8 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
               <span class="overview-exercise-info">
                 <strong>{{ ex.name }}</strong>
                 <small v-if="isViewingCompleted">{{ actualExerciseSummary(ex,activeWorkout.unit).work }}</small>
-                <small v-else>{{ [ex.equipment, ex.variation, partner(ex) ? 'Paired with '+partner(ex)?.name : ''].filter(Boolean).join(' · ') || 'Exercise' }}</small>
+                <small v-else>{{ [ex.equipment, ex.variation].filter(Boolean).join(' · ') || 'Exercise' }}</small>
+                <small v-if="ex.supersetId" class="superset-caption">{{ supersetPositions.get(ex.id)?.label }}</small>
               </span>
               <span class="overview-progress">{{ exerciseSegments[i].completed }} / {{ exerciseSegments[i].total }}
                 <span class="mini-sets" aria-hidden="true"><i v-for="set in ex.sets.filter(s=>!s.warmup)" :key="set.id" :class="{done:set.done,skipped:set.skipped}"></i></span>
@@ -800,7 +823,11 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           </div>
           <ExerciseOptions v-if="exerciseOptionsId===ex.id" :exercise="ex" :workout="activeWorkout" :read-only="isViewingCompleted"
             @close="closeExerciseOptions(ex.id)" @skip="skipExercise(ei);closeExerciseOptions(ex.id)" @remove="removeDraftExercise(ei)" />
-          <button v-if="partner(ex)" class="text-btn pair-link" @click="chooseExercise(activeWorkout.exercises.findIndex(e=>e.id===ex.supersetWith))">Superset · {{ partner(ex)?.name }} ⇄</button>
+          <div v-if="activeSuperset" class="superset-nav">
+            <span>{{ activeSuperset.label }}</span>
+            <button class="text-btn" :aria-label="'Go to '+activeSuperset.next.name+' in superset'"
+              @click="chooseExercise(activeWorkout.exercises.indexOf(activeSuperset.next))">{{ activeSuperset.next.name }} →</button>
+          </div>
           <div v-if="isViewingCompleted" class="lift-row"><span class="muted">Read-only</span><button class="text-btn" @click="reopenWorkout">Reopen workout</button></div>
           <ExerciseContext :exercise="ex" :workout="activeWorkout" :historical="isViewingCompleted" />
           <div v-if="skipUndos[ex.id] || ex.endedAt" class="skip-notice" role="status">Remaining working sets skipped<button v-if="!isViewingCompleted && skipUndos[ex.id]" class="text-btn" @click="undoExercise(ei)">Undo</button><button v-if="!isViewingCompleted" class="text-btn" @click="reasonOpen[ex.id]=!reasonOpen[ex.id]">{{ ex.skipReason?'Edit reason':'Add reason' }}</button><small v-if="ex.skipReason"> · {{ ex.skipReason }}</small><label v-if="!isViewingCompleted && reasonOpen[ex.id]">Reason · optional<select v-model="ex.skipReason" :aria-label="ex.name+' skip reason'"><option :value="undefined">No reason</option><option v-for="reason in skipReasons" :key="reason" :value="reason">{{ reason }}</option></select></label></div>
@@ -819,8 +846,9 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           </div>
           <WorkoutSets :exercise="ex" :workout="activeWorkout" :step="weightStep" :read-only="isViewingCompleted" @check="onSetDone(ex,$event)" @remove="removeSet(ei,$event)" />
           <div v-if="!isViewingCompleted" class="lift-add">
-            <button class="text-btn" @click="addSet(ei,true)">+ Warmup</button>
+            <button class="text-btn" @click="addSet(ei,'warmup')">+ Warmup</button>
             <button v-if="!ex.sets.some(s=>s.warmup) && warmupsFor(ei).length" class="text-btn muted" @click="loadWarmups(ei)">Use previous warmups</button>
+            <button v-if="ex.sets.length && !ex.sets.at(-1)?.warmup && !ex.sets.at(-1)?.skipped" class="text-btn" @click="addSet(ei,'drop')">+ Drop set</button>
             <button class="text-btn" @click="addSet(ei)">+ Working set</button>
           </div>
         </article>
