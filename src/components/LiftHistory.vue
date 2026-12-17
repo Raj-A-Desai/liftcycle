@@ -39,7 +39,7 @@ function removeSession(w: Workout) {
 <template>
   <section class="page lift-history-page">
     <div class="section-head">
-      <div><div class="eyebrow">TRAINING HISTORY</div><h1>{{ sessions.length }} {{ sessions.length===1?'workout':'workouts' }}</h1></div>
+      <div><div class="eyebrow">TRAINING HISTORY</div><h1 v-if="all.length || store.syncStatus==='synced'">{{ sessions.length }} {{ sessions.length===1?'workout':'workouts' }}</h1><h1 v-else>Workout history</h1></div>
       <button class="ghost" @click="emit('progress')">Weekly muscle sets →</button>
     </div>
     <section v-if="sessions.length" class="activity-block" aria-label="Lifting activity over eight weeks">
@@ -95,7 +95,7 @@ function removeSession(w: Workout) {
           </div>
         </div>
       </article>
-      <div v-if="!visible.length" class="empty">{{ all.length ? 'No matching workouts. Try another week or search.' : 'Your completed sessions will appear here.' }}</div>
+      <div v-if="!visible.length && (all.length || store.syncStatus==='synced' || store.state.library.length)" class="empty">{{ all.length ? 'No matching workouts. Try another week or search.' : 'Your completed sessions will appear here.' }}</div>
     </div>
   </section>
 </template>

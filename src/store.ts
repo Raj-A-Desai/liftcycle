@@ -1,16 +1,16 @@
 import { newId } from './id'
 import { isBikeRide } from './bike'
 import { mergeCloudState } from './cloudMerge'
-import { sessionSets } from './sessionTemplate'
+import { availableSplits, restoreUnloadedSplits, splitMovements } from './splitDraft'
 import { repeatSession } from './workoutFlow'
 import { activateWorkoutDraft, completeWorkout, findWorkoutDraft, resolveSkippedDraft, workoutDrafts } from './workoutDrafts'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
-import type { LiftCycleState, Exercise, Workout, Cycle, PlanItem, LoggedExercise, Split } from './types'
+import type { LiftCycleState, Exercise, Workout, Cycle, PlanItem, Split } from './types'
 import { supabase } from './supabase'
 import { accountLinkOrigin } from './deviceAccess'
 import { emptyRhythm, normalizeRhythm, dateKey } from './rhythm'
-import { plannedSplit } from './planning'
+import { cycleOn, plannedSplit } from './planning'
 import { cycleGroupId } from './cycleHistory'
 import { progression } from './workoutIntelligence'
 import { saveWeeklyReview, validateWeeklyReview } from './weeklyReview'
@@ -134,6 +134,11 @@ export const useLiftStore = defineStore('liftcycle', () => {
       if (saved?.owner === userId.value) {
         cloudBase = normalize(saved.state)
         lastCloudUpdatedAt.value = saved.updatedAt
+        if (userId.value && !localStorage.getItem(LOCAL_KEY)) {
+          applyingCloud = true
+          try { state.value = deepCopy(cloudBase) } finally { applyingCloud = false }
+          persistLocal()
+        }
       }
     } catch { /* First sync also supports older caches without a baseline. */ }
   }
@@ -141,11 +146,18 @@ export const useLiftStore = defineStore('liftcycle', () => {
   function applyCloud(data: any, updatedAt: string) {
     const remote = normalize(data)
     const dirty = Boolean(localStorage.getItem(DIRTY_KEY))
-    if (dirty && !cloudBase) {
+    // A missing local cache followed by a blank split start is not a deletion
+    // of the existing program and history. Merge additions without a baseline.
+    const missingTraining = !state.value.library.length && !state.value.cycles.length &&
+      !state.value.history.length && !state.value.activeCycleId && workoutDrafts(state.value).some(w =>
+        w.splitId && !w.cycleId && !w.exercises.length)
+    const base = missingTraining && cloudBase?.history.length ? null : cloudBase
+    if (dirty && !base) {
       // Automatic local recovery copy for upgrading caches created before merge sync.
       localStorage.setItem(`${LOCAL_KEY}:before-auto-merge`, JSON.stringify(state.value))
     }
-    const merged = dirty ? normalize(mergeCloudState(cloudBase, state.value, remote)) : remote
+    const merged = dirty ? normalize(mergeCloudState(base, state.value, remote)) : remote
+    if (dirty) restoreUnloadedSplits(state.value, merged)
     applyingCloud = true
     try { state.value = merged } finally { applyingCloud = false }
     rememberCloud(remote, updatedAt)
@@ -280,6 +292,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
             if (owner !== userId.value) return
             if (latest.error) throw latest.error
             applyCloud(latest.data.state, latest.data.updated_at)
+            if (!localStorage.getItem(DIRTY_KEY)) return
             continue
           }
           rememberCloud(snapshot, data.updated_at)
@@ -292,6 +305,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
             if (owner !== userId.value) return
             if (latest.error) throw latest.error
             applyCloud(latest.data.state, latest.data.updated_at)
+            if (!localStorage.getItem(DIRTY_KEY)) return
             continue
           }
           if (error) throw error
@@ -428,20 +442,12 @@ export const useLiftStore = defineStore('liftcycle', () => {
     state.value.plan = deepCopy(plan)
   }
 
-  function cycleForDate(date: string): Cycle | null {
-    let cycle: Cycle | null = activeCycle.value
-    while (cycle?.previousCycleId && date < (cycle.effectiveFrom || cycle.startDate)) {
-      cycle = state.value.cycles.find(c => c.id === cycle!.previousCycleId) ?? null
-    }
-    return cycle
-  }
+  function cycleForDate(date: string) { return cycleOn(state.value, date) }
 
   function scheduledSplitForDate(date: string) { return plannedSplit(state.value,date) }
 
   function workoutSplitsForDate(date: string): Split[] {
-    const scheduled = scheduledSplitForDate(date)
-    const candidates = [...(scheduled ? [scheduled] : []), ...(cycleForDate(date)?.splits ?? []), ...state.value.plan.splits]
-    return candidates.filter((split, index) => candidates.findIndex(other => other.id === split.id) === index)
+    return availableSplits(state.value, date)
   }
 
   function suggestion(exerciseId: string, equipment?: string, variation?: string, date = dateKey(), excludeId?: string) {
@@ -454,8 +460,10 @@ export const useLiftStore = defineStore('liftcycle', () => {
 
   function startWorkout(date: string, splitId?: string) {
     const scheduled = scheduledSplitForDate(date)
-    const split = splitId ? workoutSplitsForDate(date).find(s => s.id === splitId) : scheduled
-    if (!split) return startFreeformWorkout(date)
+    const requestedId = splitId ?? scheduled?.id
+    if (!requestedId) return startFreeformWorkout(date)
+    const split = workoutSplitsForDate(date).find(s => s.id === requestedId)
+    if (!split) return null
     const existing = findWorkoutDraft(state.value, date, split)
     if (existing) return activateWorkoutDraft(state.value, existing)
     const sessionCycle = cycleForDate(date)
@@ -464,18 +472,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
       cycleId: sessionCycle?.id, cycleName: sessionCycle?.name,
       scheduledId: sessionCycle && scheduled?.id === split.id ? `${sessionCycle.id}:${date}` : undefined,
       ...(scheduled?.id !== split.id ? { kind: 'freeform' as const } : {}),
-      exercises: (split?.items ?? []).filter(item => state.value.library.some(ex => ex.id === item.exerciseId)).map(item => {
-        const ex = state.value.library.find(e => e.id === item.exerciseId)!
-        const equipment = item.equipment ?? ex.equipment
-        const sug = suggestion(ex.id, equipment, ex.variation, date)
-        const logged: LoggedExercise = {
-          id: uuid(), exerciseId: ex.id, name: ex.name, equipment, variation: ex.variation,
-          loadMode: ex.loadMode, loadBasis: ex.loadBasis, unilateral: ex.unilateral, credits: deepCopy(ex.credits),
-          sets: []
-        }
-        logged.sets = sessionSets(state.value.history, logged, state.value.unit, date, item.sets || 2, sug?.load ?? item.load ?? 0, sug?.reps ?? item.reps ?? ex.repMin)
-        return logged
-      })
+      exercises: splitMovements(state.value, split, date, state.value.unit),
     }
     return activateWorkoutDraft(state.value, workout)
   }
@@ -523,6 +520,7 @@ export const useLiftStore = defineStore('liftcycle', () => {
     const skipped = state.value.history.find(w => w.id === id && w.status === 'skipped')
     if (!skipped) return null
     const date = skipped.date
+    if (!skipped.exercises.length && skipped.splitId && !workoutSplitsForDate(date).some(s => s.id === skipped.splitId)) return null
     state.value.history = state.value.history.filter(w => w.id !== id)
     if (skipped.kind === 'freeform' || skipped.exercises.length) {
       const restored = deepCopy(skipped)

@@ -32,6 +32,8 @@ globalThis.document={visibilityState:'visible',addEventListener:(event,cb)=>{eve
 Object.defineProperty(globalThis,'navigator',{value:{onLine:true},configurable:true})
 const device=()=>{const storage=memory();globalThis.localStorage=storage;setActivePinia(createPinia());const store=useLiftStore();store.hydrateLocal();return {store,storage}}
 const use=d=>{globalThis.localStorage=d.storage;return d.store}
+const sampleExercise={id:'lift-1',name:'Exercise 1',equipment:'Barbell',variation:'',loadMode:'external',loadBasis:'total',unilateral:false,repMin:6,repMax:12,credits:{Back:1}}
+const sampleItem={id:'item-1',exerciseId:'lift-1',sets:2,reps:8,load:0}
 
 test('phone invites and recovery from the protected bookmark use the public Homebase address', async t => {
   const publicOrigin = 'https://homebase-six-eta.vercel.app'
@@ -165,6 +167,8 @@ test('older backups initialize bike history and two devices can add rides on the
 
 test('choosing an alternate split preserves the scheduled session and unfinished drafts',()=>{
   const d=device(), store=d.store
+  store.state.library = [sampleExercise]
+  for (const split of store.state.plan.splits) split.items.push(sampleItem)
   const cycle={id:'ppl', name:'PPL', startDate:'2026-11-29',weeks:6,days:['','','push','','pull','',''],splits:copy(store.state.plan.splits),appliedAt:'2026-11-29T12:00:00Z'}
   store.state.cycles=[cycle];store.state.activeCycleId=cycle.id
   const date='2026-12-01'
@@ -205,4 +209,132 @@ test('a repeated draft and per-exercise timers sync independently of an empty wo
   assert.equal(resumed.exercises[0].sets[0].reps,10)
   assert.equal(resumed.exercises[0].sets[0].rir,null)
   assert.equal(phone.store.state.history.find(w=>w.id===source.id).exercises[0].sets[0].reps,9)
+})
+
+function configuredLegs() {
+  const state=snapshot()
+  state.library=Array.from({length:4},(_,i)=>({...sampleExercise,id:'lift-'+(i+1),name:'Exercise '+(i+1)}))
+  const items=state.library.map((ex,i)=>({...sampleItem,id:'item-'+i,exerciseId:ex.id}))
+  state.plan={...state.plan,days:['','','','','legs','',''],splits:[{id:'legs',name:'Legs',items}]}
+  const program={...copy(state.plan),id:'cycle',appliedAt:'2026-09-20T00:00:00Z'}
+  state.cycles=[program];state.activeCycleId=program.id
+  state.history=[{id:'past',name:'Legs',date:'2026-09-24',status:'completed',unit:'lb',splitId:'legs',notes:'',
+    exercises:[{...sampleExercise,id:'logged',exerciseId:sampleExercise.id,sets:[
+      {id:'warm',weight:15,reps:4,rir:null,done:true,warmup:true,skipped:false},
+      {id:'work',weight:40,reps:9,rir:2,done:true,warmup:false,skipped:false},
+    ]}]}]
+  return state
+}
+const emptySplit=(date='2026-10-01')=>({id:'placeholder',name:'Legs',date,unit:'lb',splitId:'legs',kind:'freeform',notes:'Keep these notes',exercises:[]})
+
+test('a blank browser has no usable splits and cannot accidentally open an empty Legs workout',()=>{
+  const d=device(), store=d.store
+  const date='2026-10-01'
+  assert.deepEqual(store.workoutSplitsForDate(date),[])
+  assert.equal(store.startWorkout(date,'legs'),null)
+  assert.equal(store.state.draft,null)
+  assert.equal(d.storage.getItem(dirty),null)
+  const blank=store.startFreeformWorkout(date)
+  assert.equal(blank.kind,'freeform')
+  assert.equal(store.startWorkout(date,'legs'),null)
+  assert.equal(store.state.draft.id,blank.id)
+})
+
+test('linking a blank browser restores history and fills its existing Legs draft with the full saved split',async t=>{
+  const before=copy(server)
+  t.after(()=>Object.assign(server,before))
+  server.state=configuredLegs()
+  const original=copy(server.state)
+  const phone=device()
+  phone.store.state.draft=emptySplit()
+  const id=phone.store.state.draft.id
+  await phone.store.setSession()
+  const {draft,history,pausedDrafts}=phone.store.state
+  assert.equal(draft.id,id)
+  assert.equal(draft.notes,'Keep these notes')
+  assert.equal(draft.cycleId,'cycle')
+  assert.equal(draft.scheduledId,'cycle:2026-10-01')
+  assert.equal(draft.kind,undefined)
+  assert.equal(draft.exercises.length,4)
+  assert.deepEqual(draft.exercises.map(e=>e.exerciseId),original.library.map(e=>e.id))
+  assert.deepEqual(draft.exercises[0].sets.map(s=>[s.weight,s.reps,s.warmup]),[[15,4,true],[40,10,false],[40,10,false]])
+  assert.ok(draft.exercises.every(ex=>ex.sets.every(s=>!s.done && !s.skipped && s.rir===null)))
+  assert.deepEqual(pausedDrafts,[])
+  assert.deepEqual(history,original.history)
+  assert.deepEqual(server.state.history,original.history)
+  assert.deepEqual(server.state.cycles,original.cycles)
+  assert.equal(phone.store.startWorkout(draft.date,'legs').id,id)
+  const other=device()
+  await other.store.setSession()
+  assert.deepEqual(copy(other.store.state.draft),copy(draft))
+  assert.equal(other.store.state.history.length,1)
+  assert.equal(other.store.state.pausedDrafts.length,0)
+})
+
+test('a blank cached draft cannot clear the shared history even if an older baseline survived',async t=>{
+  const before=copy(server)
+  t.after(()=>Object.assign(server,before))
+  server.state=configuredLegs()
+  const original=copy(server.state)
+  const d=device()
+  d.storage.setItem(key+':cloud-base',JSON.stringify({owner:'owner',state:original,updatedAt:server.updated_at}))
+  d.store.state.draft=emptySplit('2026-09-30')
+  await d.store.setSession()
+  assert.equal(d.store.state.draft.kind,'freeform')
+  assert.equal(d.store.state.draft.scheduledId,undefined)
+  assert.equal(d.store.state.draft.exercises.length,4)
+  assert.deepEqual(server.state.history,original.history)
+  assert.deepEqual(server.state.library,original.library)
+  assert.deepEqual(server.state.cycles,original.cycles)
+})
+
+test('reconnecting keeps logged movements, paused freeform drafts and intentionally emptied workouts intact',async t=>{
+  const before=copy(server)
+  t.after(()=>Object.assign(server,before))
+  server.state=configuredLegs()
+  const phone=device()
+  const local={...emptySplit(),exercises:copy(server.state.history[0].exercises)}
+  phone.store.state.draft=copy(local)
+  phone.store.state.pausedDrafts=[{...emptySplit(),id:'empty',splitId:undefined},{...emptySplit(),id:'removed',cycleId:'cycle'}]
+  await phone.store.setSession()
+  assert.deepEqual(copy(phone.store.state.draft.exercises),local.exercises)
+  assert.deepEqual(phone.store.state.pausedDrafts.map(w=>w.exercises.length),[0,0])
+  assert.equal(server.state.history.length,1)
+})
+
+test('two tabs linking the same blank draft do not duplicate its movements or sets',async t=>{
+  const before=copy(server)
+  t.after(()=>Object.assign(server,before))
+  server.state=configuredLegs()
+  const first=device()
+  first.store.state.draft=emptySplit()
+  await first.store.setSession()
+  const restored=copy(server.state)
+  server.state=configuredLegs()
+  const other=device()
+  other.store.state.draft=emptySplit()
+  beforeWrite=()=>{server.state=restored;server.updated_at='2026-10-13T20:02:15.000Z'}
+  await other.store.setSession()
+  assert.equal(other.store.syncStatus,'synced')
+  assert.deepEqual(copy(other.store.state.draft),restored.draft)
+  assert.deepEqual(server.state.draft,restored.draft)
+  assert.equal(other.store.state.draft.exercises.length,4)
+  assert.equal(other.store.state.draft.exercises[0].sets.length,3)
+})
+
+test('a linked offline browser can use its last synced copy when the primary cache is missing',async t=>{
+  const browser=device()
+  t.after(()=>{ navigator.onLine=true })
+  navigator.onLine=false
+  const saved=configuredLegs()
+  browser.storage.setItem(key+':cloud-base',JSON.stringify({owner:'owner',state:saved,updatedAt:server.updated_at}))
+  await browser.store.setSession()
+  assert.equal(browser.store.state.history.length,1)
+  assert.equal(browser.store.state.library.length,4)
+  assert.equal(browser.store.syncStatus,'offline')
+  assert.equal(browser.storage.getItem(dirty),null)
+  const fresh=device()
+  fresh.storage.setItem(key+':cloud-base',JSON.stringify({owner:'different',state:saved,updatedAt:server.updated_at}))
+  await fresh.store.setSession()
+  assert.equal(fresh.store.state.history.length,0)
 })

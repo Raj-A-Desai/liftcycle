@@ -5,6 +5,8 @@ import { useLiftStore } from './store'
 import RhythmView from './components/RhythmView.vue'
 import GuideView from './components/GuideView.vue'
 import TrainingHome from './components/TrainingHome.vue'
+import TrainingAccess from './components/TrainingAccess.vue'
+import { restoreSplit } from './splitDraft'
 import DeviceLink from './components/DeviceLink.vue'
 import { openDeviceLink } from './deviceAccess'
 import ExerciseOptions from './components/ExerciseOptions.vue'
@@ -95,7 +97,9 @@ function openFromRhythm(date: string, id?: string) {
   const pending=[store.state.draft, ...(store.state.pausedDrafts ?? [])].find(w=>w?.id===id)
   const history=store.state.history.find(w=>w.id===id)
   if(pending)store.editWorkout(pending.id)
-  else if(history?.status==='skipped')store.resumeSkippedWorkout(history.id)
+  else if(history?.status==='skipped'){
+    if (!store.resumeSkippedWorkout(history.id)) { startFor(date); return }
+  }
   else if(history)viewedWorkoutId.value=history.id
   else { startFor(date); return }
   loggerOpen.value=true
@@ -176,10 +180,10 @@ function startFor(date: string) {
 const choices = computed(() => chooserDate.value ? store.workoutSplitsForDate(chooserDate.value) : [])
 function chooseSplit(id: string) {
   selectedDate.value = chooserDate.value
+  if (!store.startWorkout(selectedDate.value, id)) return
   chooser.value?.close()
   viewedWorkoutId.value = null
   currentExercise.value = -1
-  store.startWorkout(selectedDate.value, id)
   loggerOpen.value = true
 }
 function startToday(id: string) {
@@ -208,8 +212,7 @@ function startSelectedSplit(event: Event) {
   if (!select.value) return
   viewedWorkoutId.value=null
   currentExercise.value=-1
-  store.startWorkout(selectedDate.value, select.value)
-  loggerOpen.value=true
+  if (store.startWorkout(selectedDate.value, select.value)) loggerOpen.value=true
   select.value=''
 }
 
@@ -386,6 +389,11 @@ const skipUndos = reactive<Record<string,SkipUndo>>({})
 watch(()=>store.state.draft?.exercises.length,length=>{currentExercise.value=Math.min(currentExercise.value,Math.max(0,(length || 1)-1))})
 const sessionProgress = computed(()=>activeWorkout.value ? workoutProgress(activeWorkout.value) : {total:0,completed:0,resolved:0})
 const sessionTotals = computed(()=>activeWorkout.value ? liftTotals(activeWorkout.value) : null)
+const canRestoreSplit = computed(() => {
+  const draft = store.state.draft
+  return draft?.splitId && !draft.exercises.length && !store.state.history.some(w=>w.id===draft.id)
+    && store.workoutSplitsForDate(draft.date).some(s=>s.id===draft.splitId)
+})
 const firstPending = computed(() => activeWorkout.value?.exercises.findIndex(ex=>ex.sets.some(pendingWork)) ?? -1)
 const exerciseSegments = computed(() => activeWorkout.value?.exercises.map(ex => ({
   id: ex.id, name: ex.name, ...exerciseSetProgress(ex),
@@ -393,7 +401,7 @@ const exerciseSegments = computed(() => activeWorkout.value?.exercises.map(ex =>
 watch(()=>activeWorkout.value?.id,()=>{
   exerciseOptionsId.value=null
   currentExercise.value=-1
-  exercisePickerOpen.value=activeWorkout.value?.kind==='freeform' && !activeWorkout.value.exercises.length
+  exercisePickerOpen.value=activeWorkout.value?.kind==='freeform' && !activeWorkout.value.splitId && !activeWorkout.value.exercises.length
   exerciseSearch.value=''
   quickCreatingExercise.value=false
   for(const id of Object.keys(skipUndos))delete skipUndos[id]
@@ -538,6 +546,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
     <nav v-if="section==='training' && ['cycle','schedule','exercises'].includes(tab)" class="program-navigation" aria-label="Program tools"><button class="text-btn" :aria-current="tab==='cycle'?'page':undefined" @click="tab='cycle'">Plan & cycle</button><button class="text-btn" :aria-current="tab==='schedule'?'page':undefined" @click="tab='schedule'">Training week</button><button class="text-btn" :aria-current="tab==='exercises'?'page':undefined" @click="tab='exercises'">Exercise library</button><button class="text-btn" @click="tab='progress'">Muscle targets</button></nav>
 
     <main v-if="section==='training'">
+      <TrainingAccess v-if="!loggerOpen" :history-page="tab==='history'" />
       <TrainingHome v-if="tab==='train'" @ride-log="openRideLog" @workout="openFromRhythm" @start="startToday"
         @repeat="repeatToday" @goal="updateGoal" @manage="tab='cycle'" @history="tab='history'"
         @progress="selectedDate=dateKey();weekAnchor=new Date();tab='progress'"
@@ -734,7 +743,11 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
             <p v-else-if="activeWorkout.repeatedFrom">Fresh sets from a previous workout. Your schedule stays in place.</p>
             <p v-else-if="activeWorkout.exercises.length">Choose any exercise to start. Your sets save as you go.</p>
           </template>
-          <div v-if="!activeWorkout.exercises.length" class="freeform-empty-state"><h3>Your session is empty</h3><p>Add a movement and log your sets as you go. Bodyweight exercises need zero added weight.</p></div>
+          <template v-if="!activeWorkout.exercises.length && !isViewingCompleted">
+            <TrainingAccess v-if="activeWorkout.splitId" />
+            <button v-if="canRestoreSplit" class="primary" @click="restoreSplit(store.state,activeWorkout)">Load exercises from plan</button>
+            <div v-else class="freeform-empty-state"><h3>Your session is empty</h3><p>Add a movement and log your sets as you go. Bodyweight exercises need zero added weight.</p></div>
+          </template>
           <div class="overview-exercise-list">
             <button v-for="(ex,i) in activeWorkout.exercises" :key="ex.id" type="button" @click="chooseExercise(i)" :aria-label="'View '+ex.name">
               <span class="overview-index">{{ String(i+1).padStart(2,'0') }}</span>
@@ -839,6 +852,8 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
     <dialog ref="chooser" class="workout-choice" aria-labelledby="choose-title">
       <header><h2 id="choose-title">Choose your workout</h2><button class="ghost" @click="chooser?.close()">Close</button></header>
       <label>Workout date<input type="date" v-model="chooserDate" required /></label>
+      <TrainingAccess v-if="!choices.length" />
+      <p v-if="chooserDate && !choices.length && (store.state.library.length || store.syncStatus==='synced')" class="muted">Add exercises to a split in Program, or start an empty workout.</p>
       <button v-for="split in choices" :key="split.id" :disabled="!chooserDate" @click="chooseSplit(split.id)"><strong>{{ split.name }}</strong><small>{{ store.scheduledSplitForDate(chooserDate)?.id === split.id ? 'Scheduled · ' : '' }}{{ split.items.length }} exercises</small></button>
       <button :disabled="!chooserDate" @click="chooser?.close();startFreeformWorkout(chooserDate)"><strong>Empty workout</strong><small>Add exercises as you go</small></button>
     </dialog>

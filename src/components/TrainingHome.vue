@@ -51,6 +51,7 @@ const recap = computed(() => recent.value && workoutRecap(store.state.history, r
 const lastSame = computed(() => history.value.find(w => w.name === next.value?.split.name))
 const startable = computed(() => next.value && store.workoutSplitsForDate(today.value)
   .some(s => s.id === next.value.split.id && s.items.length))
+const hasSplits = computed(() => store.workoutSplitsForDate(today.value).length > 0)
 const focusDay = computed(() => week.value.byDay.find(d => d.date === selectedDay.value))
 const dayLabel = (date: string) => formatDate(date, { weekday: 'short', month: 'short', day: 'numeric' })
 const dayPlan = (date: string) => store.scheduledSplitForDate(date)?.name
@@ -83,14 +84,15 @@ const otherSessions = computed(() => upcoming.value.slice(resume.value ? 0 : 1, 
         <div class="launch-content">
           <div class="eyebrow">{{ resume ? 'In progress' : next ? (next.date === today ? 'Today' : 'Up next') : ended ? 'Cycle complete' : 'Strength training' }}</div>
           <h1>{{ resume?.name || next?.split.name || (recent ? 'Train your way' : 'Start lifting') }}</h1>
-          <p v-if="resume">{{ workoutProgress(resume).completed }} of {{ workoutProgress(resume).total }} working sets logged</p>
+          <p v-if="resume && !resume.exercises.length">Draft saved · No exercises loaded</p>
+          <p v-else-if="resume">{{ workoutProgress(resume).completed }} of {{ workoutProgress(resume).total }} working sets logged</p>
           <p v-else-if="next">{{ dayLabel(next.date) }} · {{ next.split.items.length }} exercises</p>
-          <p v-else>{{ ended ? 'Continue your cycle below or lift on your own.' : 'Choose a split or build a workout as you go.' }}</p>
+          <p v-else>{{ ended ? 'Continue your cycle below or lift on your own.' : hasSplits ? 'Choose a split or build a workout as you go.' : 'You can also start an empty workout and add exercises as you go.' }}</p>
           <div class="launch-actions">
             <button v-if="resume" class="primary" @click="emit('workout',today,resume.id)">Resume workout</button>
             <button v-else-if="startable" class="primary" @click="emit('start',next.split.id)">{{ next.date === today ? 'Start workout' : 'Start today' }}</button>
-            <button v-else class="primary" @click="emit('workout',today)">Start workout</button>
-            <button v-if="resume || startable" class="launch-secondary" @click="emit('workout',today)">Choose another</button>
+            <button v-else-if="hasSplits" class="primary" @click="emit('workout',today)">Start workout</button>
+            <button v-if="(resume || startable) && hasSplits" class="launch-secondary" @click="emit('workout',today)">Choose another</button>
             <button v-else class="launch-secondary" @click="emit('freeform')">+ Empty workout</button>
           </div>
         </div>

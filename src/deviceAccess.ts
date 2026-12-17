@@ -1,17 +1,21 @@
 import { supabase } from './supabase'
 
+export const originalHomebase = 'https://homebase-radesais-projects.vercel.app'
+export const publicHomebase = 'https://homebase-six-eta.vercel.app'
+
 export function accountLinkOrigin(origin = window.location.origin) {
   // Vercel protects the team alias even when the public production site is open.
-  return origin === 'https://homebase-radesais-projects.vercel.app'
-    ? 'https://homebase-six-eta.vercel.app'
-    : origin
+  return origin === originalHomebase ? publicHomebase : origin
 }
 
 export function captureDeviceLink() {
-  const ticket = new URLSearchParams(location.hash.slice(1)).get('homebase-device')
+  const fragment = new URLSearchParams(location.hash.slice(1))
+  const ticket = fragment.get('homebase-device')
   if (!ticket) return
   sessionStorage.setItem('homebase-device-invite', ticket)
-  history.replaceState(history.state, '', location.pathname + location.search + '#/rhythm')
+  const page = fragment.get('page')
+  const path = page === 'train' || page === 'history' ? '#/training/'+page : '#/rhythm'
+  history.replaceState(history.state, '', location.pathname + location.search + path)
 }
 
 export async function openDeviceLink() {
