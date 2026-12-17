@@ -11,6 +11,7 @@ import './styles/workspace.css'
 import './styles/rhythm.css'
 import './styles/training.css'
 import './styles/guide.css'
+import './styles/lifting.css'
 
 captureDeviceLink()
 createApp(App).use(createPinia()).mount('#app')

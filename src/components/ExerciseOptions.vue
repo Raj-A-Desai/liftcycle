@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { LoggedExercise, Workout } from '../types'
 import { useLiftStore } from '../store'
 import { recentExerciseSetups } from '../workoutIntelligence'
+import { pairExercises } from '../workoutFlow'
 
 const props = defineProps<{ exercise: LoggedExercise; workout: Workout; readOnly: boolean }>()
 const emit = defineEmits<{ close: []; skip: []; remove: [] }>()
@@ -30,6 +31,14 @@ function selectSetup(setup: Pick<LoggedExercise, 'equipment' | 'variation'>) {
       </div>
     </div>
     <div class="session-setup">
+      <label v-if="workout.exercises.length>1 && !readOnly">Superset with
+        <select :value="exercise.supersetWith || ''" @change="pairExercises(workout, exercise, ($event.target as HTMLSelectElement).value)">
+          <option value="">No superset</option>
+          <option v-for="other in workout.exercises.filter(e=>e.id!==exercise.id && (!e.supersetWith || e.supersetWith===exercise.id))"
+            :key="other.id" :value="other.id">{{ other.name }}</option>
+        </select>
+        <small v-if="exercise.supersetWith">Alternate working sets and rest after each pair.</small>
+      </label>
       <div class="session-variation">
         <label>Equipment<input v-model="exercise.equipment" :disabled="readOnly" list="workout-equipment" placeholder="Choose equipment" /></label>
         <label>Variation<input v-model="exercise.variation" :disabled="readOnly" placeholder="Grip, bench angle…" /></label>

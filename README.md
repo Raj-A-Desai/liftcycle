@@ -20,6 +20,14 @@ The browser always keeps the latest LiftCycle state in local storage. When signe
 ## Existing data migration
 Use **Import JSON** after signing in and select the existing LiftCycle export. It will immediately become the cloud-backed state and sync to other signed-in devices.
 
+## Training
+
+Open **Train** to start or resume a workout and set a weekly session goal. A streak counts consecutive weeks that reach the current goal. The current week stays open through Saturday. **History** lets you filter by week, search by movement, and repeat a session as a separate workout today.
+
+In the logger, tap **Last** to copy a set's prior weight and reps. Open the set number to mark a warmup, skip, or remove a set. Pair movements under **Options** to alternate their working sets. The in-app rest timer starts at 90 seconds by default and remembers the duration for each exercise. During a superset it waits until the end of a round. The active countdown stays in the current browser tab.
+
+Recaps count completed working sets. Volume uses the entered load times reps, counting per-hand entries once. Personal records require prior work with the same equipment, variation, units and load settings. Session comparisons also match the exercise lineup and working set counts.
+
 ## RIR logging
 RIR is optional and entered **per working set when logging a workout**, not while
 creating exercises or applying a cycle. Existing workout history retains recorded RIR.

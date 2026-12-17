@@ -23,7 +23,7 @@ function restore(event: FocusEvent) {
   <div class="weight-stepper" :class="{'weight-stepper-readonly':readOnly}">
     <button v-if="!readOnly" type="button" :disabled="disabled" :aria-label="`Decrease ${label} by ${step} ${unit}`" @click="adjust(-1)">−</button>
     <input :value="weight" :aria-label="label" type="number" min="0" step="any" inputmode="decimal" :disabled="disabled || readOnly"
-      @input="update" @blur="restore" @keydown.up.prevent="adjust(1)" @keydown.down.prevent="adjust(-1)" />
+      @input="update" @focus="($event.target as HTMLInputElement).select()" @blur="restore" @keydown.up.prevent="adjust(1)" @keydown.down.prevent="adjust(-1)" />
     <button v-if="!readOnly" type="button" :disabled="disabled" :aria-label="`Increase ${label} by ${step} ${unit}`" @click="adjust(1)">+</button>
   </div>
 </template>

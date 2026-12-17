@@ -2,6 +2,7 @@ import { newId } from './id'
 import { isBikeRide } from './bike'
 import { mergeCloudState } from './cloudMerge'
 import { sessionSets } from './sessionTemplate'
+import { repeatSession } from './workoutFlow'
 import { activateWorkoutDraft, completeWorkout, findWorkoutDraft, resolveSkippedDraft, workoutDrafts } from './workoutDrafts'
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
@@ -482,13 +483,21 @@ export const useLiftStore = defineStore('liftcycle', () => {
   // Freeform workouts are independent of cycle and scheduled sessions.
   function startFreeformWorkout(date: string) {
     const existing = [state.value.draft, ...(state.value.pausedDrafts ?? [])]
-      .find(w => w?.date === date && w.kind === 'freeform' && !w.splitId)
+      .find(w => w?.date === date && w.kind === 'freeform' && !w.splitId && !w.repeatedFrom)
     if (existing) return activateWorkoutDraft(state.value, existing)
     const workout: Workout = {
       id: uuid(), date, kind: 'freeform', name: 'Freeform workout',
       notes: '', unit: state.value.unit, exercises: []
     }
     return activateWorkoutDraft(state.value, workout)
+  }
+
+  function repeatWorkout(id: string, date: string) {
+    const source = state.value.history.find(w => w.id === id)
+    if (!source) return
+    const draft = workoutDrafts(state.value).find(w => w.date === date && w.repeatedFrom === id && w.id !== id)
+    const copy = draft ?? repeatSession(source, date)
+    if (copy) return activateWorkoutDraft(state.value, copy)
   }
 
   function skipWorkoutDraft(id: string) {
@@ -605,5 +614,5 @@ export const useLiftStore = defineStore('liftcycle', () => {
 
   return { state, hydrated, authReady, userId, userEmail, syncStatus, syncError, activeCycle, hydrateLocal, setSession, pullCloudOrSeed, pushCloud, useThisDevice, updateActiveCycle,
     addExercise, updateExercise, deleteExercise, addPlanItem, applyCycle, continueCycle, scheduledSplitForDate, workoutSplitsForDate, suggestion, startWorkout, startFreeformWorkout, skipWorkoutDraft, skipScheduledWorkout, resumeSkippedWorkout, saveDraft, editWorkout, deleteWorkout,
-    muscleTotalsForWeek, saveReview, importState, exportState, signIn, signOut }
+    repeatWorkout, muscleTotalsForWeek, saveReview, importState, exportState, signIn, signOut }
 })

@@ -181,3 +181,28 @@ test('choosing an alternate split preserves the scheduled session and unfinished
   assert.equal(store.resumeSkippedWorkout(alt.id).id,alt.id)
   assert.equal(store.state.draft.name,'Pull')
 })
+
+test('a repeated draft and per-exercise timers sync independently of an empty workout',async()=>{
+  const laptop=device(), phone=device()
+  await use(laptop).setSession()
+  await use(phone).setSession()
+  const date='2026-12-16'
+  const source={id:'original',date:'2026-12-14',name:'Lift',notes:'',unit:'lb',exercises:[
+    {id:'movement',exerciseId:'test-row',name:'Row',loadMode:'external',loadBasis:'total',unilateral:false,
+      credits:{Back:1},sets:[{id:'set',weight:30,reps:9,done:true,warmup:false,skipped:false,rir:2}]},
+  ]}
+  use(laptop).state.history.push(copy(source))
+  const blank=laptop.store.startFreeformWorkout(date)
+  const repeated=laptop.store.repeatWorkout(source.id,date)
+  repeated.exercises[0].sets[0].reps=10
+  laptop.store.state.restSecondsByExercise={'test-row':120,'test-other':0}
+  await laptop.store.pushCloud()
+  await use(phone).pullCloudOrSeed()
+  assert.deepEqual(phone.store.state.restSecondsByExercise,{'test-row':120,'test-other':0})
+  assert.equal(phone.store.startFreeformWorkout(date).id,blank.id)
+  const resumed=phone.store.repeatWorkout(source.id,date)
+  assert.equal(resumed.id,repeated.id)
+  assert.equal(resumed.exercises[0].sets[0].reps,10)
+  assert.equal(resumed.exercises[0].sets[0].rir,null)
+  assert.equal(phone.store.state.history.find(w=>w.id===source.id).exercises[0].sets[0].reps,9)
+})

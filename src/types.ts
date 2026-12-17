@@ -39,6 +39,7 @@ export interface LoggedExercise {
   substitutedFrom?: string
   endedAt?: string
   skipReason?: string
+  supersetWith?: string
   sets: LoggedSet[]
 }
 export interface Workout {
@@ -53,6 +54,7 @@ export interface Workout {
   cycleName?: string
   splitId?: string
   scheduledId?: string
+  repeatedFrom?: string
   exercises: LoggedExercise[]
 }
 export interface BikeRide {
@@ -77,6 +79,7 @@ export interface LiftCycleState {
   history: Workout[]
   draft: Workout | null
   pausedDrafts?: Workout[]
+  restSecondsByExercise?: Record<string, number>
   settings?: { weeklyWorkoutGoal: number; defaultMuscleTarget: number; muscleTargets: Record<string, number> }
 }
 

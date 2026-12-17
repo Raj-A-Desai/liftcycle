@@ -1,54 +1,194 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 import { workoutDrafts } from '../workoutDrafts'
 import { useLiftStore } from '../store'
 import { dateKey, formatDate, shiftDay } from '../rhythm'
-import { cycleOn, weekSignals } from '../planning'
+import { cycleOn } from '../planning'
 import { actualExerciseSummary } from '../workoutSummary'
+import { isCompletedSession, muscleRows } from '../metrics'
+import { liftingWeek, workoutRecap } from '../liftInsights'
+import { workoutProgress } from '../workoutIntelligence'
 import BikeTrends from './BikeTrends.vue'
 import CycleArchive from './CycleArchive.vue'
-import { exerciseTrend } from '../workoutIntelligence'
-const emit=defineEmits<{workout:[date:string,id?:string];manage:[];schedule:[];history:[];freeform:[];newCycle:[];rideLog:[]}>()
-const store=useLiftStore(),today=dateKey()
-const drafts=computed(()=>workoutDrafts(store.state))
-const olderDrafts=computed(()=>drafts.value.filter(w=>w.date<today))
-const next=computed(()=>{
-  const draft=drafts.value.find(w=>w.date===today && w.kind!=='freeform')
-  if(draft)return {date:draft.date,name:draft.name,id:draft.id,resume:true}
-  for(let n=0;n<28;n++){const date=shiftDay(today,n),split=store.scheduledSplitForDate(date);if(split&&!store.state.history.some(w=>w.date===date&&w.kind!=='freeform')){const draft=drafts.value.find(w=>w.date===date&&w.kind!=='freeform');return {date,name:draft?.name ?? split.name,id:draft?.id,resume:Boolean(draft)}}}
-  return null
+import WorkoutReminders from './WorkoutReminders.vue'
+import GoalRing from './GoalRing.vue'
+
+const emit = defineEmits<{
+  workout: [date: string, id?: string]; start: [split: string]; repeat: [id: string]
+  manage: []; schedule: []; history: []; progress: []; freeform: []; newCycle: []; rideLog: []; goal: [value: number]
+}>()
+const store = useLiftStore()
+const today = ref(dateKey())
+const refreshDate = () => { today.value = dateKey() }
+const dateTimer = window.setInterval(refreshDate, 30000)
+document.addEventListener('visibilitychange', refreshDate)
+onBeforeUnmount(() => {
+  window.clearInterval(dateTimer)
+  document.removeEventListener('visibilitychange', refreshDate)
 })
-const week=computed(()=>weekSignals(store.state,today))
-const cycle=computed(()=>cycleOn(store.state,next.value?.date || today))
-const cycleWeek=computed(()=>cycle.value?Math.max(1,Math.floor((Date.parse((next.value?.date || today)+'T12:00:00Z')-Date.parse(cycle.value.startDate+'T12:00:00Z'))/604800000)+1):0)
-const ended=computed(()=>Boolean(cycle.value && today>=shiftDay(cycle.value.startDate,cycle.value.weeks*7)))
-const recent=computed(()=>store.state.history.filter(w=>w.date<=today&&w.status!=='skipped').sort((a,b)=>b.date.localeCompare(a.date))[0])
-const lastSame=computed(()=>store.state.history.filter(w=>w.name===next.value?.name&&w.date<=(next.value?.date || today)&&w.id!==next.value?.id&&w.status!=='skipped').sort((a,b)=>b.date.localeCompare(a.date))[0])
-const upcoming=computed(()=>Array.from({length:14},(_,i)=>shiftDay(today,i)).filter(date=>date!==next.value?.date&&!store.state.history.some(w=>w.date===date&&w.kind!=='freeform')&&store.scheduledSplitForDate(date)).slice(0,3))
-const trends=computed(()=>(recent.value?.exercises || []).flatMap(e=>{const trend=exerciseTrend(store.state.history,e,recent.value!.unit,today);return trend?[{name:e.name,trend}]:[]}).slice(0,3))
-function workSets(w:NonNullable<typeof recent.value>){return w.exercises.flatMap(e=>e.sets).filter(s=>s.done&&!s.warmup&&!s.skipped).length}
+const selectedDay = ref('')
+const drafts = computed(() => workoutDrafts(store.state))
+const resume = computed(() => drafts.value.find(w => w.date === today.value))
+const otherDrafts = computed(() => drafts.value.filter(w => w.id !== resume.value?.id))
+const upcoming = computed(() => Array.from({ length: 28 }, (_, i) => shiftDay(today.value, i))
+  .flatMap(date => {
+    const split = store.scheduledSplitForDate(date)
+    if (!split || store.state.history.some(w => w.date === date && w.kind !== 'freeform')) return []
+    return [{ date, split }]
+  }))
+const next = computed(() => upcoming.value[0])
+const week = computed(() => liftingWeek(store.state.history, today.value, store.state.settings?.weeklyWorkoutGoal))
+const muscles = computed(() => muscleRows(store.state, new Date(today.value+'T12:00:00'))
+  .filter(row => row.total > 0 && row.target > 0).slice(0,5))
+const remaining = computed(() => week.value.target - week.value.count)
+const cycle = computed(() => cycleOn(store.state, next.value?.date || today.value))
+const ended = computed(() => cycle.value && today.value >= shiftDay(cycle.value.startDate, cycle.value.weeks * 7))
+const weekNumber = computed(() => cycle.value ? Math.floor((Date.parse(today.value) - Date.parse(cycle.value.startDate)) / 604800000) + 1 : 0)
+const history = computed(() => store.state.history.filter(w => w.date <= today.value && isCompletedSession(w))
+  .reverse().sort((a,b) => b.date.localeCompare(a.date)))
+const recent = computed(() => history.value[0])
+const recap = computed(() => recent.value && workoutRecap(store.state.history, recent.value))
+const lastSame = computed(() => history.value.find(w => w.name === next.value?.split.name))
+const startable = computed(() => next.value && store.workoutSplitsForDate(today.value)
+  .some(s => s.id === next.value.split.id && s.items.length))
+const focusDay = computed(() => week.value.byDay.find(d => d.date === selectedDay.value))
+const dayLabel = (date: string) => formatDate(date, { weekday: 'short', month: 'short', day: 'numeric' })
+const dayPlan = (date: string) => store.scheduledSplitForDate(date)?.name
+const dayDraft = (date: string) => drafts.value.find(w => w.date === date)
+const skipped = (date: string) => store.state.history.some(w => w.date === date && w.status === 'skipped' && w.kind !== 'freeform')
+const otherSessions = computed(() => upcoming.value.slice(resume.value ? 0 : 1, 4)
+  .filter(item => item.date !== resume.value?.date || item.split.id !== resume.value?.splitId))
 </script>
+
 <template>
-<section class="page train-page">
-  <div class="section-head"><div><div class="eyebrow">TRAINING</div><h1>Your next session</h1></div></div>
-  <div class="train-layout"><div class="train-primary">
-    <section v-if="next" class="attention-area training-attention"><div class="eyebrow">{{ next.resume?'IN PROGRESS':next.date===today?'TODAY':'UP NEXT' }}</div><h2>{{ next.name }}</h2><p>{{ formatDate(next.date,{weekday:'long',month:'short',day:'numeric'}) }}<template v-if="cycle"> · Week {{ cycleWeek }} of {{ cycle.weeks }}</template></p><button class="primary" @click="emit('workout',next.resume ? next.date : today,next.id)">{{ next.resume?'Resume workout':'Start workout' }}</button><button v-if="next.resume" class="ghost" @click="emit('workout',today)">Choose another workout</button></section>
-    <section v-else class="attention-area"><div class="eyebrow">{{ ended?'CYCLE ENDED':'YOUR TRAINING' }}</div><h2>{{ ended?'Choose what comes next':cycle?'Room to recover':'Choose your next session' }}</h2><p>{{ ended?`${cycle!.name} has reached the end of its ${cycle!.weeks}-week schedule. Nothing else is scheduled until you choose to continue or start a new cycle.`:cycle?'No upcoming session in your current cycle.':'Choose a workout from your program or start empty.' }}</p><button class="primary" @click="emit('workout',today)">Start workout</button></section>
-    <section class="training-choices quiet-section" aria-label="Training options">
-      <article><div class="eyebrow">FLEXIBLE</div><h3>Impromptu workout</h3><p>Start empty and add exercises as you go. Separate from your cycle.</p><button class="ghost" @click="emit('freeform')">Start empty workout</button></article>
-      <article v-if="cycle"><div class="eyebrow">SAME PROGRAM</div><h3>Continue existing cycle</h3><p>{{ ended?`Resume this program from today for another ${cycle.weeks} weeks. Its earlier sessions stay together in your cycle history.`:'Keep following your current schedule and return to your next session.' }}</p><button class="ghost" @click="ended?store.continueCycle(today):emit('schedule')">{{ ended?'Continue existing cycle':'View current schedule' }}</button></article>
-      <article><div class="eyebrow">FRESH START</div><h3>Start new cycle</h3><p>Choose your dates, training days and exercises. Previous cycles stay in your history.</p><button class="ghost" @click="emit('newCycle')">Build new cycle</button></article>
-    </section>
-    <BikeTrends :today="today" @planner="emit('rideLog')" />
-    <section v-if="lastSame" class="quiet-section last-workout"><div class="eyebrow">LAST {{ lastSame.name.toUpperCase() }}</div><h2>{{ formatDate(lastSame.date,{weekday:'short',month:'short',day:'numeric'}) }}</h2><p>{{ lastSame.exercises.length }} exercises · {{ workSets(lastSame) }} working sets completed</p><details><summary>See last session</summary><div v-for="e in lastSame.exercises" :key="e.id" class="training-history-row"><strong>{{ e.name }}</strong><span>{{ actualExerciseSummary(e,lastSame.unit).work }}</span></div><button class="text-btn" @click="emit('workout',lastSame.date,lastSame.id)">View session →</button></details></section>
-    <section v-if="recent && recent.id!==lastSame?.id" class="quiet-section"><div class="eyebrow">RECENT SESSION</div><h2>{{ recent.name }}</h2><p>{{ formatDate(recent.date,{month:'short',day:'numeric'}) }} · {{ workSets(recent) }} working sets</p><button class="text-btn" @click="emit('workout',recent.date,recent.id)">View session →</button></section>
-  </div><aside class="train-context">
-    <section class="quiet-section"><div class="eyebrow">THIS WEEK</div><h2>{{ week.workouts }} / {{ week.plannedWorkouts || store.state.settings?.weeklyWorkoutGoal || 3 }} sessions</h2><p>Completed workouts with recorded working sets.</p><button class="text-btn" @click="emit('schedule')">View training week →</button></section>
-    <section v-if="olderDrafts.length" class="quiet-section"><div class="eyebrow">UNFINISHED SESSIONS</div><div v-for="draft in olderDrafts" :key="draft.id" class="training-history-row"><div><strong>{{ draft.name }}</strong><p>{{ formatDate(draft.date,{month:'short',day:'numeric'}) }}</p></div><div class="inline-actions"><button class="text-btn" @click="emit('workout',draft.date,draft.id)">Resume</button><button class="text-btn muted" @click="store.skipWorkoutDraft(draft.id)">Skip</button></div></div></section>
-    <section v-if="upcoming.length" class="quiet-section"><div class="eyebrow">COMING UP</div><div v-for="date in upcoming" :key="date" class="training-history-row"><strong>{{ store.scheduledSplitForDate(date)?.name }}</strong><span>{{ formatDate(date,{weekday:'short',month:'short',day:'numeric'}) }}</span></div></section>
-    <section v-if="trends.length" class="quiet-section"><div class="eyebrow">RECENT PROGRESSION</div><div v-for="t in trends" :key="t.name" class="training-trend"><strong>{{ t.name }}</strong><p>{{ t.trend }}</p></div><button class="text-btn" @click="emit('history')">Explore history →</button></section>
-    <section v-if="cycle" class="quiet-section"><div class="eyebrow">{{ ended?'LAST PROGRAM':'CURRENT PROGRAM' }}</div><h2>{{ cycle.name }}</h2><p>{{ ended?`Ended after ${cycle.weeks} weeks`:`Week ${Math.min(cycleWeek,cycle.weeks)} of ${cycle.weeks}` }}</p><button class="text-btn" @click="emit('manage')">Review program →</button></section>
-  </aside></div>
-  <CycleArchive @workout="(date,id)=>emit('workout',date,id)" />
-</section>
+  <section class="page train-page" aria-label="Strength training">
+    <div class="lift-dashboard">
+      <section class="lift-launch">
+        <svg class="lift-landscape" viewBox="0 0 480 240" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+          <defs>
+            <linearGradient id="lift-sky" x1="0" x2="0.2" y1="0" y2="1">
+              <stop stop-color="#583884"/><stop offset=".67" stop-color="#b56d90"/><stop offset="1" stop-color="#f5af80"/>
+            </linearGradient>
+            <radialGradient id="lift-light"><stop stop-color="#ffc493" stop-opacity=".65"/><stop offset="1" stop-color="#ffc493" stop-opacity="0"/></radialGradient>
+          </defs>
+          <path fill="url(#lift-sky)" d="M0 0h480v240H0z"/>
+          <circle fill="url(#lift-light)" cx="380" cy="96" r="110"/>
+          <circle fill="#ffd4a7" cx="380" cy="96" r="33"/>
+          <path fill="#75486e" d="M0 165 188 126 243 142 317 86 369 128 428 90 480 127V240H0Z"/>
+          <path fill="#563660" d="M0 178 147 124 228 162 298 130 331 147 389 119 419 134 480 86V240H0Z"/>
+          <path fill="#3c2954" d="M0 166 109 110 246 170 289 154 336 174 431 123 480 147V240H0Z"/>
+          <path fill="#2c2043" d="M0 210 184 150 314 197 410 158 439 163 480 142V240H0Z"/>
+          <path fill="#211930" d="M0 237 141 162 317 216 480 171V240H0Z"/>
+        </svg>
+        <div class="launch-content">
+          <div class="eyebrow">{{ resume ? 'In progress' : next ? (next.date === today ? 'Today' : 'Up next') : ended ? 'Cycle complete' : 'Strength training' }}</div>
+          <h1>{{ resume?.name || next?.split.name || (recent ? 'Train your way' : 'Start lifting') }}</h1>
+          <p v-if="resume">{{ workoutProgress(resume).completed }} of {{ workoutProgress(resume).total }} working sets logged</p>
+          <p v-else-if="next">{{ dayLabel(next.date) }} · {{ next.split.items.length }} exercises</p>
+          <p v-else>{{ ended ? 'Continue your cycle below or lift on your own.' : 'Choose a split or build a workout as you go.' }}</p>
+          <div class="launch-actions">
+            <button v-if="resume" class="primary" @click="emit('workout',today,resume.id)">Resume workout</button>
+            <button v-else-if="startable" class="primary" @click="emit('start',next.split.id)">{{ next.date === today ? 'Start workout' : 'Start today' }}</button>
+            <button v-else class="primary" @click="emit('workout',today)">Start workout</button>
+            <button v-if="resume || startable" class="launch-secondary" @click="emit('workout',today)">Choose another</button>
+            <button v-else class="launch-secondary" @click="emit('freeform')">+ Empty workout</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="lift-week" aria-label="This week's lifting goal">
+        <div class="lift-week-lead">
+          <GoalRing :count="week.count" :target="week.target" />
+          <div>
+            <div class="eyebrow">This week</div>
+            <h2>{{ remaining <= 0 ? 'Weekly goal met' : remaining === 1 ? 'One workout to go' : week.count ? remaining+' workouts to go' : 'A fresh week' }}</h2>
+            <p>{{ week.sets }} working sets<template v-if="week.streak>1"> · {{ week.streak }}-week streak</template><template v-else-if="week.streak && remaining>0"> · Goal met last week</template></p>
+          </div>
+        </div>
+        <div class="lift-days">
+          <button v-for="day in week.byDay" :key="day.date" type="button" :class="{today: day.date===today, trained: day.sessions.length, planned: dayPlan(day.date) && !skipped(day.date)}"
+            :aria-pressed="day.date === selectedDay" :aria-label="dayLabel(day.date)+' · '+(day.sessions.length ? day.sessions.map(w => w.name).join(', ')+' completed' : dayDraft(day.date)?.name || (skipped(day.date) ? 'Skipped' : dayPlan(day.date) || 'Rest'))"
+            @click="selectedDay=selectedDay===day.date?'':day.date">
+            <span>{{ formatDate(day.date,{weekday:'short'}) }}</span>
+            <strong>{{ day.sessions.length ? '✓' : Number(day.date.slice(-2)) }}</strong>
+          </button>
+        </div>
+        <div v-if="focusDay" class="lift-day-detail">
+          <strong>{{ dayLabel(focusDay.date) }}</strong>
+          <button v-for="session in focusDay.sessions" :key="session.id" class="text-btn" @click="emit('workout',session.date,session.id)">View {{ session.name }} →</button>
+          <button v-if="dayDraft(focusDay.date)" class="text-btn" @click="emit('workout',focusDay.date,dayDraft(focusDay.date)?.id)">Resume {{ dayDraft(focusDay.date)?.name }}</button>
+          <span v-else-if="!focusDay.sessions.length">{{ skipped(focusDay.date) ? 'Skipped' : dayPlan(focusDay.date) || 'Rest day' }}</span>
+        </div>
+        <div class="lift-row">
+          <label class="lift-goal">Goal
+            <select aria-label="Weekly workout goal" :value="week.target" @change="emit('goal',Number(($event.target as HTMLSelectElement).value))">
+              <option v-for="n in 7" :key="n" :value="n">{{ n }} / week</option>
+            </select>
+          </label>
+          <button class="text-btn" @click="emit('schedule')">Full schedule →</button>
+        </div>
+      </section>
+
+      <div class="lift-main">
+        <section v-if="otherDrafts.length" class="lift-block">
+          <div class="eyebrow">Unfinished workouts</div>
+          <div v-for="draft in otherDrafts" :key="draft.id" class="lift-row">
+            <span>{{ draft.name }} <small>{{ dayLabel(draft.date) }}</small></span>
+            <div class="lift-actions"><button class="text-btn" @click="emit('workout',draft.date,draft.id)">Resume</button>
+              <button class="text-btn muted" @click="store.skipWorkoutDraft(draft.id)">Skip</button></div>
+          </div>
+        </section>
+        <section v-if="recent" class="lift-block">
+          <div class="lift-row"><div class="eyebrow">Last workout</div><button class="text-btn" @click="emit('history')">History →</button></div>
+          <h2>{{ recent.name }} <small>{{ dayLabel(recent.date) }}</small></h2>
+          <p>{{ recap.sets }} working sets · {{ recap.reps }} reps<template v-if="recap.volume"> · {{ recap.volume.toLocaleString() }} {{ recent.unit }} volume</template></p>
+          <p v-if="recap.records.length" class="lift-win">✦ {{ recap.records[0].name }} · {{ recap.records[0].title }} · {{ recap.records[0].label }}</p>
+          <div class="lift-actions">
+            <button class="ghost" @click="emit('workout',recent.date,recent.id)">View recap</button>
+            <button class="text-btn" @click="emit('repeat',recent.id)">↻ Repeat today</button>
+          </div>
+        </section>
+        <section v-if="lastSame && lastSame.id!==recent?.id" class="lift-block">
+          <details><summary>Last {{ lastSame.name }} · {{ dayLabel(lastSame.date) }}</summary>
+            <div v-for="ex in lastSame.exercises" :key="ex.id" class="training-history-row"><strong>{{ ex.name }}</strong><span>{{ actualExerciseSummary(ex,lastSame.unit).work }}</span></div>
+            <button class="text-btn" @click="emit('workout',lastSame.date,lastSame.id)">View recap →</button>
+          </details>
+        </section>
+        <section class="lift-block">
+          <div class="eyebrow">{{ ended ? 'Last program' : 'Your program' }}</div>
+          <h2>{{ cycle?.name || 'Plan your split' }}</h2>
+          <p v-if="cycle">{{ ended ? 'Schedule ended' : weekNumber>0 ? 'Week '+weekNumber+' of '+cycle.weeks : 'Starts '+dayLabel(cycle.startDate) }}</p>
+          <div class="lift-actions">
+            <button v-if="ended" class="ghost" @click="store.continueCycle(today)">Continue existing cycle</button>
+            <button v-else-if="cycle" class="ghost" @click="emit('manage')">Review program</button>
+            <button class="text-btn" @click="emit('newCycle')">Build new cycle</button>
+            <button v-if="resume || startable" class="text-btn" @click="emit('freeform')">+ Empty workout</button>
+          </div>
+        </section>
+      </div>
+      <aside class="lift-side">
+        <section v-if="otherSessions.length" class="lift-block">
+          <div class="eyebrow">Coming up</div>
+          <div v-for="item in otherSessions" :key="item.date" class="lift-row"><strong>{{ item.split.name }}</strong><small>{{ dayLabel(item.date) }}</small></div>
+        </section>
+        <WorkoutReminders />
+      </aside>
+      <div class="lift-metrics">
+        <section v-if="muscles.length" class="lift-block">
+          <div class="lift-row"><div class="eyebrow">Muscles this week</div><button class="text-btn" @click="emit('progress')">All targets →</button></div>
+          <div v-for="row in muscles" :key="row.muscle" class="lift-credit">
+            <span>{{ row.muscle }}</span>
+            <span aria-hidden="true"><i :class="{met:row.total>=row.target}" :style="{width:Math.min(row.total/row.target*100,100)+'%'}"></i></span>
+            <span>{{ Number(row.total.toFixed(2)) }} / {{ row.target }}</span>
+          </div>
+          <p>Working sets include partial muscle credits.</p>
+        </section>
+        <BikeTrends :today="today" @planner="emit('rideLog')" />
+      </div>
+    </div>
+    <details v-if="store.state.cycles.length" class="lift-archive">
+      <summary>Full cycle history</summary>
+      <CycleArchive @workout="(date,id)=>emit('workout',date,id)" />
+    </details>
+  </section>
 </template>

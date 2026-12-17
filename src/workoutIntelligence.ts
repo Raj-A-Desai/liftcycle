@@ -3,7 +3,9 @@ import type { Exercise, LoggedExercise, LoggedSet, Workout } from './types.ts'
 type Setup = Pick<LoggedExercise, 'equipment' | 'variation'> & Partial<Pick<LoggedExercise, 'loadMode' | 'loadBasis' | 'unilateral'>>
 const key = (s?: string) => (s ?? '').trim().toLocaleLowerCase()
 export function exerciseHistory(history: Workout[], exercise: Setup & Pick<LoggedExercise, 'exerciseId'>, beforeDate: string, excludeId?: string) {
-  return history.filter(w => w.id !== excludeId && w.date <= beforeDate && w.status !== 'skipped')
+  const position = excludeId ? history.findIndex(w => w.id === excludeId) : -1
+  return history.filter((w,i) => w.id !== excludeId && w.date <= beforeDate && w.status !== 'skipped' &&
+    (w.date !== beforeDate || position < 0 || i < position)).reverse()
     .sort((a, b) => b.date.localeCompare(a.date))
     .flatMap(workout => workout.exercises.filter(e => e.exerciseId === exercise.exerciseId).map(e => ({
       workout, exercise: e,

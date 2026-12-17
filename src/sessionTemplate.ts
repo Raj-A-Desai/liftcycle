@@ -12,10 +12,13 @@ export function freshSet(weight: number, reps: number, warmup = false): LoggedSe
 export function sessionSets(history: Workout[], exercise: LoggedExercise, unit: string, date: string, count: number, load: number, reps: number): LoggedSet[] {
   const previous = exerciseHistory(history, exercise, date).find(s => s.comparable && s.workout.unit === unit && s.exercise.sets.some(s => !s.warmup && s.done && !s.skipped))
   const working = (previous?.exercise.sets ?? []).filter(s => !s.warmup && s.done && !s.skipped)
-  const variedLoads = new Set(working.map(s => s.weight)).size > 1
+  const repeatSets = new Set(working.map(s => s.weight)).size > 1 || working.some(s => !Number.isFinite(s.rir))
   return [
     ...previousWarmups(history, exercise, unit, date).map(s => freshSet(s.weight, s.reps, true)),
-    ...Array.from({ length: Math.max(count, working.length) }, (_, i) => freshSet(variedLoads ? (working[i]?.weight ?? load) : load, variedLoads ? (working[i]?.reps ?? reps) : reps)),
+    ...Array.from({ length: Math.max(count, working.length) }, (_, i) => {
+      const last = repeatSets ? working[i] : undefined
+      return freshSet(last?.weight ?? load, last?.reps ?? reps)
+    }),
   ]
 }
 

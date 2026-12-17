@@ -5,22 +5,25 @@ import { useLiftStore } from './store'
 import RhythmView from './components/RhythmView.vue'
 import GuideView from './components/GuideView.vue'
 import TrainingHome from './components/TrainingHome.vue'
-import WorkoutReminders from './components/WorkoutReminders.vue'
 import DeviceLink from './components/DeviceLink.vue'
 import { openDeviceLink } from './deviceAccess'
 import ExerciseOptions from './components/ExerciseOptions.vue'
-import WorkoutWeight from './components/WorkoutWeight.vue'
+import WorkoutSets from './components/WorkoutSets.vue'
+import WorkoutRecap from './components/WorkoutRecap.vue'
+import RestTimer from './components/RestTimer.vue'
+import { afterSet, clock, pairExercises, pendingWork, restChoices, restFor } from './workoutFlow'
+import { liftTotals } from './liftInsights'
 import ExerciseContext from './components/ExerciseContext.vue'
-import SetReference from './components/SetReference.vue'
-import { freshSet, previousWarmups, changeSetWeight } from './sessionTemplate'
+import { freshSet, previousWarmups } from './sessionTemplate'
 import { exerciseSetProgress, skipRemainingSets, undoSkipRemaining, workoutProgress } from './workoutIntelligence'
 import type { SkipUndo } from './workoutIntelligence'
 import HomebaseBrand from './components/HomebaseBrand.vue'
 import AmbientAtmosphere from './components/AmbientAtmosphere.vue'
 import { dateKey, formatDate } from './rhythm'
 import { refreshHomebaseCalendars } from './calendarSync'
-import type { Exercise, LoggedSet, PlanItem } from './types'
+import type { Exercise, LoggedExercise, LoggedSet, PlanItem } from './types'
 import { MUSCLE_GROUPS, consistencyStats, muscleRows } from './metrics'
+import LiftHistory from './components/LiftHistory.vue'
 import { actualExerciseSummary } from './workoutSummary'
 
 const store = useLiftStore()
@@ -98,7 +101,7 @@ function openFromRhythm(date: string, id?: string) {
   loggerOpen.value=true
 }
 // Restoring a local or synced draft should never interrupt the landing page.
-watch(()=>store.state.draft?.id,id=>{if(!id)loggerOpen.value=false})
+watch(()=>store.state.draft?.id,id=>{if(!id && !isViewingCompleted.value)loggerOpen.value=false})
 const showExerciseForm = ref(false)
 const editingExerciseId = ref<string | null>(null)
 const toastError = ref('')
@@ -179,6 +182,19 @@ function chooseSplit(id: string) {
   store.startWorkout(selectedDate.value, id)
   loggerOpen.value = true
 }
+function startToday(id: string) {
+  chooserDate.value = dateKey()
+  chooseSplit(id)
+}
+function repeatToday(id: string) {
+  const draft = store.repeatWorkout(id,dateKey())
+  if (!draft) return
+  selectedDate.value = draft.date
+  viewedWorkoutId.value = null
+  currentExercise.value = -1
+  loggerOpen.value = true
+  void chooseExercise(-1)
+}
 function startFreeformWorkout(date = dateKey()) {
   selectedDate.value=date
   viewedWorkoutId.value=null
@@ -238,14 +254,35 @@ function loadWarmups(exIndex: number) {
   ex.sets.unshift(...warmupsFor(exIndex).map(s => freshSet(s.weight, s.reps, true)))
 }
 
-function onSetSkipped(set: LoggedSet) {
-  if (!set.skipped) return
-  set.done = false
-  set.rir = null
+const restTimer = ref<InstanceType<typeof RestTimer> | null>(null)
+const liveWorkout = computed(() => !isViewingCompleted.value && activeWorkout.value?.date === dateKey() &&
+  !store.state.history.some(w => w.id === activeWorkout.value?.id))
+function setRest(id: string, seconds: number) {
+  store.state.restSecondsByExercise ??= {}
+  store.state.restSecondsByExercise[id] = seconds
+  if (!seconds) restTimer.value?.start('',0)
 }
-
-function onSetDone(set: LoggedSet) {
-  if (set.done) set.skipped = false
+function onSetDone(ex: LoggedExercise, set: LoggedSet) {
+  const workout = store.state.draft
+  if (!workout || isViewingCompleted.value || !set.done) return
+  set.skipped = false
+  if (!liveWorkout.value || set.warmup) return
+  const flow = afterSet(workout,ex,set)
+  restTimer.value?.start(set.id, flow.rest ? restFor(store.state.restSecondsByExercise,ex.exerciseId) : 0)
+  if (flow.next !== -1) void chooseExercise(flow.next)
+  else void revealNextSet()
+}
+async function revealNextSet() {
+  await nextTick()
+  const card = workoutDialog.value?.querySelector<HTMLElement>('.drawer-card')
+  const row = card?.querySelector<HTMLElement>('.lift-set.current')
+  const footer = card?.querySelector<HTMLElement>('.workout-navigation')
+  if (!row || !footer || !card) return
+  const covered = row.getBoundingClientRect().bottom - footer.getBoundingClientRect().top
+  if (covered > 0) card.scrollBy({top:covered + 10,behavior:reducedMotion.value==='reduce'?'instant':'smooth'})
+}
+function partner(ex: LoggedExercise) {
+  return activeWorkout.value?.exercises.find(e => e.id === ex.supersetWith)
 }
 
 const exercisePickerOpen = ref(false)
@@ -286,6 +323,7 @@ function removeDraftExercise(index:number) {
   const ex=draft.exercises[index]
   if(!ex)return
   if(ex.sets.some(s=>s.done)&&!window.confirm(`Remove ${ex.name} and its logged sets from this workout?`))return
+  pairExercises(draft,ex,'')
   draft.exercises.splice(index,1)
   delete skipUndos[ex.id]
   currentExercise.value=-1
@@ -347,6 +385,8 @@ const skipReasons=['time','fatigue','discomfort','equipment unavailable','substi
 const skipUndos = reactive<Record<string,SkipUndo>>({})
 watch(()=>store.state.draft?.exercises.length,length=>{currentExercise.value=Math.min(currentExercise.value,Math.max(0,(length || 1)-1))})
 const sessionProgress = computed(()=>activeWorkout.value ? workoutProgress(activeWorkout.value) : {total:0,completed:0,resolved:0})
+const sessionTotals = computed(()=>activeWorkout.value ? liftTotals(activeWorkout.value) : null)
+const firstPending = computed(() => activeWorkout.value?.exercises.findIndex(ex=>ex.sets.some(pendingWork)) ?? -1)
 const exerciseSegments = computed(() => activeWorkout.value?.exercises.map(ex => ({
   id: ex.id, name: ex.name, ...exerciseSetProgress(ex),
 })) ?? [])
@@ -361,24 +401,36 @@ watch(()=>activeWorkout.value?.id,()=>{
 watch([loggerOpen,()=>activeWorkout.value?.id],async()=>{await nextTick();if(loggerOpen.value&&activeWorkout.value){if(!workoutDialog.value?.open)workoutDialog.value?.showModal()}else workoutDialog.value?.close()})
 async function chooseExercise(index:number) {
   exerciseOptionsId.value=null
+  if(index >= 0)exercisePickerOpen.value=false
   currentExercise.value=index
   await nextTick()
   const card=workoutDialog.value?.querySelector<HTMLElement>('.drawer-card')
-  if(index<0){card?.scrollTo({top:0,behavior:reducedMotion.value==='reduce'?'instant':'smooth'});return}
-  const exercise=workoutDialog.value?.querySelectorAll<HTMLElement>('.log-exercise')[index]
-  if(card&&exercise)card.scrollTo({top:Math.max(0,exercise.offsetTop-(workoutDialog.value?.querySelector<HTMLElement>('.drawer-head')?.offsetHeight || 100)-30),behavior:reducedMotion.value==='reduce'?'instant':'smooth'})
+  card?.scrollTo({top:0,behavior:'instant'})
+  if(index >= 0)card?.querySelector<HTMLElement>('.log-ex-main h3')?.focus({preventScroll:true})
 }
 function skipExercise(index:number) {const ex=store.state.draft?.exercises[index];if(!ex||isViewingCompleted.value)return;const undo=skipRemainingSets(ex);if(undo)skipUndos[ex.id]=undo}
 function undoExercise(index:number) {const ex=store.state.draft?.exercises[index];if(ex&&skipUndos[ex.id]){undoSkipRemaining(ex,skipUndos[ex.id]!);delete skipUndos[ex.id];reasonOpen[ex.id]=false}}
 function saveWorkout() {
   if (isViewingCompleted.value || !store.state.draft) return
-  if(store.state.draft.kind==='freeform' && sessionProgress.value.completed===0){
+  if(!store.state.draft.date) {
+    window.alert('Choose a workout date under Session options.')
+    return
+  }
+  if(store.state.draft.exercises.some(ex => ex.sets.some(s => s.done && (!Number.isInteger(s.reps) || s.reps < 1 || (s.rir != null && (s.rir < 0 || s.rir > 5)))))) {
+    window.alert('Check completed sets for missing reps or RIR outside 0 to 5.')
+    return
+  }
+  if(sessionProgress.value.completed===0){
     window.alert('Log at least one working set before finishing. Close this session to resume it later.')
     return
   }
   const remaining = sessionProgress.value.total - sessionProgress.value.resolved
   if (remaining > 0 && !window.confirm(`Finish workout? ${remaining} unfinished working ${remaining === 1 ? 'set will' : 'sets will'} be marked skipped.`)) return
+  const id = store.state.draft.id
+  restTimer.value?.start('',0)
   store.saveDraft()
+  viewedWorkoutId.value = id
+  void chooseExercise(-1)
 }
 function skipWorkoutFromOptions() {
   const workout = store.state.draft
@@ -486,8 +538,11 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
     <nav v-if="section==='training' && ['cycle','schedule','exercises'].includes(tab)" class="program-navigation" aria-label="Program tools"><button class="text-btn" :aria-current="tab==='cycle'?'page':undefined" @click="tab='cycle'">Plan & cycle</button><button class="text-btn" :aria-current="tab==='schedule'?'page':undefined" @click="tab='schedule'">Training week</button><button class="text-btn" :aria-current="tab==='exercises'?'page':undefined" @click="tab='exercises'">Exercise library</button><button class="text-btn" @click="tab='progress'">Muscle targets</button></nav>
 
     <main v-if="section==='training'">
-      <WorkoutReminders v-if="tab==='train'" />
-      <TrainingHome @ride-log="openRideLog" v-if="tab==='train'" @workout="openFromRhythm" @manage="tab='cycle'" @schedule="tab='schedule'" @history="tab='history'" @freeform="startFreeformWorkout" @new-cycle="store.state.plan.startDate=dateKey();tab='cycle'" />
+      <TrainingHome v-if="tab==='train'" @ride-log="openRideLog" @workout="openFromRhythm" @start="startToday"
+        @repeat="repeatToday" @goal="updateGoal" @manage="tab='cycle'" @history="tab='history'"
+        @progress="selectedDate=dateKey();weekAnchor=new Date();tab='progress'"
+        @schedule="selectedDate=dateKey();weekAnchor=new Date();tab='schedule'"
+        @freeform="startFreeformWorkout" @new-cycle="store.state.plan.startDate=dateKey();tab='cycle'" />
       <section v-else-if="tab==='schedule'" class="page">
         <div class="section-head">
           <div>
@@ -591,21 +646,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
         </div>
       </section>
 
-      <section v-else-if="tab==='history'" class="page">
-        <div class="section-head"><div><div class="eyebrow">YOUR TRAINING RECORD</div><h1>History</h1><p>Your completed sessions, with setup and progression in context.</p></div><button class="ghost" @click="tab='progress'">Weekly muscle sets →</button></div>
-        <div class="history-list">
-          <article v-for="w in [...store.state.history].sort((a,b)=>b.date.localeCompare(a.date))" :key="w.id" class="history-card" :class="{skipped:w.status==='skipped'}">
-            <div><strong>{{ w.name }}</strong><span>{{ w.date }}{{ w.kind==='freeform'?' · Freeform':'' }}</span></div>
-            <div>{{ w.status === 'skipped' ? 'Skipped' : w.exercises.reduce((n,e)=>n+e.sets.filter(s=>s.done&&!s.warmup&&!s.skipped).length,0) + ' work sets' }}</div>
-            <details v-if="w.status!=='skipped' && w.exercises.length" class="history-exercise-details"><summary>Exercises & progression</summary><div v-for="e in w.exercises" :key="e.id"><h3>{{ e.name }}</h3><ExerciseContext :exercise="e" :workout="w" historical /></div></details>
-            <div class="row-actions">
-              <template v-if="w.status==='skipped'"><button class="primary small" @click="openFromRhythm(w.date,w.id)">Log instead</button><button class="ghost small" @click="store.deleteWorkout(w.id)">Undo skip</button></template>
-              <template v-else><button class="ghost small" @click="openFromRhythm(w.date,w.id)">View</button><button class="danger small" @click="store.deleteWorkout(w.id)">Delete</button></template>
-            </div>
-          </article>
-          <div v-if="!store.state.history.length" class="empty">Your completed sessions will appear here.</div>
-        </div>
-      </section>
+      <LiftHistory v-else-if="tab==='history'" @progress="tab='progress'" @workout="openFromRhythm" @repeat="repeatToday" />
 
       <section v-else class="page">
         <div class="section-head"><div><div class="eyebrow">WEEKLY MUSCLE SETS</div><h1>Weekly muscle sets</h1><p>Warmups are excluded. Direct and partial set credits are tracked separately.</p></div><div class="head-actions"><button class="ghost" @click="moveWeek(-1)">←</button><button class="ghost" @click="weekAnchor=new Date();selectedDate=dateKey()">This week</button><button class="ghost" @click="moveWeek(1)">→</button></div></div>
@@ -646,7 +687,7 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           <div class="workout-header-main">
             <div class="workout-heading-row">
               <input class="workout-title" v-model="activeWorkout.name" :disabled="isViewingCompleted" aria-label="Workout name" />
-              <button type="button" class="ghost workout-close" @click="loggerOpen=false">Close</button>
+              <button type="button" class="ghost workout-close" autofocus @click="loggerOpen=false">Close</button>
             </div>
             <div class="workout-progress-row">
               <div class="workout-segments" role="group" aria-label="Working set progress by exercise">
@@ -665,22 +706,50 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
           </div>
         </div>
 
-        <div v-if="isViewingCompleted" class="workout-readonly-banner"><span>Completed workout · Read-only. Reopen to make changes.</span><button class="ghost small" @click="reopenWorkout">Reopen workout</button></div>
-        <div class="workout-workspace"><aside class="workout-overview"><div class="eyebrow">YOUR SESSION</div><p>{{ sessionProgress.completed }} working sets completed · {{ sessionProgress.resolved-sessionProgress.completed }} skipped</p><nav aria-label="Workout exercises"><button type="button" class="overview-link" :class="{selected:currentExercise===-1}" :aria-pressed="currentExercise===-1" @click="chooseExercise(-1)"><span>⌂</span> Session overview<small>{{ activeWorkout.exercises.length }} exercises</small></button><button v-for="(ex,i) in activeWorkout.exercises" :key="ex.id" :class="{selected:currentExercise===i}" :aria-pressed="currentExercise===i" @click="chooseExercise(i)"><span>{{ String(i+1).padStart(2,'0') }}</span>{{ ex.name }}<small>{{ ex.sets.filter(s=>s.done&&!s.warmup&&!s.skipped).length }} / {{ ex.sets.filter(s=>!s.warmup).length }}</small></button></nav><p class="muted">Working sets drive progress. Warmups stay separate.</p></aside><div class="workout-main">
-        <section v-if="currentExercise===-1" class="session-overview-panel">
-          <div class="eyebrow">{{ isViewingCompleted ? 'YOUR FINISHED SESSION' : 'YOUR WORKOUT' }}</div>
-          <h2>Session overview</h2>
-          <p>{{ formatDate(activeWorkout.date,{weekday:'short',month:'short',day:'numeric',year:'numeric'}) }} · {{ activeWorkout.exercises.length }} exercises · {{ sessionProgress.completed }} working sets completed. {{ isViewingCompleted ? 'Browse your results below.' : 'Choose an exercise to start logging.' }}</p>
+        <div class="workout-workspace" :class="{'at-overview':currentExercise===-1}">
+          <aside v-if="currentExercise!==-1" class="workout-overview">
+            <div class="eyebrow">Your session</div>
+            <p v-if="sessionTotals">{{ sessionTotals.reps }} reps<template v-if="sessionTotals.volume"> · {{ sessionTotals.volume.toLocaleString() }} {{ activeWorkout.unit }} volume</template></p>
+            <nav aria-label="Workout exercises">
+              <button type="button" class="overview-link" @click="chooseExercise(-1)"><span>⌂</span>Session overview</button>
+              <button v-for="(ex,i) in activeWorkout.exercises" :key="ex.id" :class="{selected:currentExercise===i}" :aria-pressed="currentExercise===i" @click="chooseExercise(i)">
+                <span>{{ String(i+1).padStart(2,'0') }}</span>{{ ex.name }}
+                <small>{{ exerciseSegments[i].completed }} / {{ exerciseSegments[i].total }} sets<template v-if="partner(ex)"> · Superset</template></small>
+              </button>
+            </nav>
+          </aside>
+          <div class="workout-main">
+        <section v-if="currentExercise===-1 && (!exercisePickerOpen || isViewingCompleted)" class="session-overview-panel">
+          <template v-if="isViewingCompleted">
+            <WorkoutRecap :workout="activeWorkout" />
+            <div class="lift-row recap-actions">
+              <button v-if="sessionProgress.completed" class="ghost" @click="repeatToday(activeWorkout.id)">↻ Repeat today</button>
+              <button class="text-btn" @click="reopenWorkout">Reopen workout</button>
+            </div>
+          </template>
+          <template v-else>
+            <div class="eyebrow">{{ formatDate(activeWorkout.date,{weekday:'short',month:'short',day:'numeric',year:'numeric'}) }} · {{ activeWorkout.exercises.length }} exercises</div>
+            <h2>Session overview</h2>
+            <p v-if="sessionTotals && sessionProgress.completed">{{ sessionProgress.completed }} working sets · {{ sessionTotals.reps }} reps<template v-if="sessionTotals.volume"> · {{ sessionTotals.volume.toLocaleString() }} {{ activeWorkout.unit }} volume</template></p>
+            <p v-else-if="activeWorkout.repeatedFrom">Fresh sets from a previous workout. Your schedule stays in place.</p>
+            <p v-else-if="activeWorkout.exercises.length">Choose any exercise to start. Your sets save as you go.</p>
+          </template>
           <div v-if="!activeWorkout.exercises.length" class="freeform-empty-state"><h3>Your session is empty</h3><p>Add a movement and log your sets as you go. Bodyweight exercises need zero added weight.</p></div>
-          <button v-if="!isViewingCompleted" type="button" class="ghost session-add-trigger" @click="openExercisePicker">+ Add or create exercise</button>
           <div class="overview-exercise-list">
             <button v-for="(ex,i) in activeWorkout.exercises" :key="ex.id" type="button" @click="chooseExercise(i)" :aria-label="'View '+ex.name">
               <span class="overview-index">{{ String(i+1).padStart(2,'0') }}</span>
-              <span class="overview-exercise-info"><strong>{{ ex.name }}</strong><small>{{ ex.equipment || ex.variation || 'Exercise' }} · {{ ex.sets.filter(s=>!s.warmup).length }} working sets</small></span>
-              <span class="overview-progress">{{ ex.sets.filter(s=>s.done&&!s.warmup&&!s.skipped).length }} / {{ ex.sets.filter(s=>!s.warmup).length }}</span>
+              <span class="overview-exercise-info">
+                <strong>{{ ex.name }}</strong>
+                <small v-if="isViewingCompleted">{{ actualExerciseSummary(ex,activeWorkout.unit).work }}</small>
+                <small v-else>{{ [ex.equipment, ex.variation, partner(ex) ? 'Paired with '+partner(ex)?.name : ''].filter(Boolean).join(' · ') || 'Exercise' }}</small>
+              </span>
+              <span class="overview-progress">{{ exerciseSegments[i].completed }} / {{ exerciseSegments[i].total }}
+                <span class="mini-sets" aria-hidden="true"><i v-for="set in ex.sets.filter(s=>!s.warmup)" :key="set.id" :class="{done:set.done,skipped:set.skipped}"></i></span>
+              </span>
               <span class="overview-chevron" aria-hidden="true">→</span>
             </button>
           </div>
+          <button v-if="!isViewingCompleted" type="button" class="ghost session-add-trigger" @click="openExercisePicker">+ Add or create exercise</button>
         </section>
         <section v-if="exercisePickerOpen && !isViewingCompleted" class="session-exercise-picker" aria-label="Add exercise to workout">
           <div class="session-exercise-picker-head"><h3>Add an exercise</h3><button type="button" class="text-btn" @click="exercisePickerOpen=false">Close</button></div>
@@ -702,67 +771,67 @@ onBeforeUnmount(() => navigator.serviceWorker?.removeEventListener('message', re
             <button type="button" class="primary" :disabled="!quickExerciseName.trim()" @click="createQuickExercise">Create & add to workout</button>
           </div>
         </section>
-        <article v-for="(ex,ei) in activeWorkout.exercises" :key="ex.id" class="log-exercise" v-show="currentExercise!==-1" :class="{'mobile-active':currentExercise===ei}">
+        <template v-for="(ex,ei) in activeWorkout.exercises" :key="ex.id">
+        <article v-if="currentExercise===ei" class="log-exercise mobile-active">
           <div class="log-ex-head">
             <div class="log-ex-main">
-              <h3>{{ ex.name }}</h3>
+              <h3 tabindex="-1">{{ ex.name }}</h3>
               <small v-if="ex.equipment || ex.variation" class="current-exercise-setup">{{ [ex.equipment,ex.variation].filter(Boolean).join(' · ') }}</small>
             </div>
-            <button type="button" class="ghost exercise-options-trigger" :id="'exercise-options-trigger-'+ex.id"
+            <button type="button" class="ghost exercise-options-trigger" :aria-label="exerciseOptionsId===ex.id ? 'Hide options' : 'Exercise options'" :id="'exercise-options-trigger-'+ex.id"
               :aria-expanded="exerciseOptionsId===ex.id" :aria-controls="'exercise-options-'+ex.id"
               @click="exerciseOptionsId=exerciseOptionsId===ex.id?null:ex.id">
-              {{ exerciseOptionsId===ex.id ? 'Hide options' : 'Exercise options' }}
+              {{ exerciseOptionsId===ex.id ? 'Close' : 'Options' }}
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" /></svg>
             </button>
           </div>
           <ExerciseOptions v-if="exerciseOptionsId===ex.id" :exercise="ex" :workout="activeWorkout" :read-only="isViewingCompleted"
             @close="closeExerciseOptions(ex.id)" @skip="skipExercise(ei);closeExerciseOptions(ex.id)" @remove="removeDraftExercise(ei)" />
+          <button v-if="partner(ex)" class="text-btn pair-link" @click="chooseExercise(activeWorkout.exercises.findIndex(e=>e.id===ex.supersetWith))">Superset · {{ partner(ex)?.name }} ⇄</button>
+          <div v-if="isViewingCompleted" class="lift-row"><span class="muted">Read-only</span><button class="text-btn" @click="reopenWorkout">Reopen workout</button></div>
           <ExerciseContext :exercise="ex" :workout="activeWorkout" :historical="isViewingCompleted" />
           <div v-if="skipUndos[ex.id] || ex.endedAt" class="skip-notice" role="status">Remaining working sets skipped<button v-if="!isViewingCompleted && skipUndos[ex.id]" class="text-btn" @click="undoExercise(ei)">Undo</button><button v-if="!isViewingCompleted" class="text-btn" @click="reasonOpen[ex.id]=!reasonOpen[ex.id]">{{ ex.skipReason?'Edit reason':'Add reason' }}</button><small v-if="ex.skipReason"> · {{ ex.skipReason }}</small><label v-if="!isViewingCompleted && reasonOpen[ex.id]">Reason · optional<select v-model="ex.skipReason" :aria-label="ex.name+' skip reason'"><option :value="undefined">No reason</option><option v-for="reason in skipReasons" :key="reason" :value="reason">{{ reason }}</option></select></label></div>
-          <div v-if="!isViewingCompleted" class="exercise-actions set-add-actions"><button class="text-btn" @click="addSet(ei,true)">+ Add warmup</button><button v-if="!ex.sets.some(s=>s.warmup) && warmupsFor(ei).length" class="text-btn muted" @click="loadWarmups(ei)">Use previous {{ warmupsFor(ei).length }} warmups</button></div>
-          <div v-if="!isViewingCompleted && ex.sets.length" class="weight-increments" role="group" aria-label="Weight increment">
-            <span>Weight step ({{ activeWorkout.unit }})</span>
-            <div>
-              <button v-for="step in weightIncrements" :key="step" type="button" :aria-pressed="step===weightStep"
-                @click="selectedWeightStep=step">{{ step }}</button>
+          <div v-if="!isViewingCompleted" class="lift-tools">
+            <label v-if="liveWorkout" class="lift-rest-setting">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14" r="8" /><path d="M9 2h6m-3 0v4m0 8 3-3m3-3 2-2"/></svg>
+              Rest
+              <select :aria-label="ex.name+' rest duration'" :value="restFor(store.state.restSecondsByExercise,ex.exerciseId)" @change="setRest(ex.exerciseId,Number(($event.target as HTMLSelectElement).value))">
+                <option v-for="n in restChoices" :key="n" :value="n">{{ n ? clock(n) : 'Off' }}</option>
+              </select>
+            </label>
+            <div v-if="ex.sets.length" class="weight-increments" role="group" aria-label="Weight increment">
+              <span>Step</span>
+              <div><button v-for="step in weightIncrements" :key="step" type="button" :aria-pressed="step===weightStep" @click="selectedWeightStep=step">{{ step }}</button></div>
             </div>
           </div>
-          <div class="set-head"><span>#</span><span>Weight ({{ activeWorkout.unit }})</span><span>Reps</span><span>RIR</span><span>Done</span><span class="set-type-heading">Type / skip</span></div>
-          <div v-for="(s,si) in ex.sets" :key="s.id" class="set-row" :class="{done:s.done,skipped:s.skipped,warmup:s.warmup,'current-set':!s.done&&!s.skipped&&!s.warmup&&ex.sets.findIndex(x=>!x.done&&!x.skipped&&!x.warmup)===si}">
-            <span class="set-number">{{ si+1 }}</span>
-            <WorkoutWeight :model-value="s.weight" @update:model-value="value => changeSetWeight(ex.sets,si,value)" :label="`${ex.name} set ${si+1} weight`" :step="weightStep" :unit="activeWorkout.unit"
-              :disabled="!!s.skipped" :read-only="isViewingCompleted" />
-            <input v-model.number="s.reps" :aria-label="`${ex.name} set ${si+1} reps`" type="number" min="0" inputmode="numeric" :disabled="isViewingCompleted || s.skipped" />
-            <span v-if="s.warmup || s.skipped" class="rir-not-applicable" :aria-label="s.warmup ? 'RIR not needed for warmup sets' : 'RIR not needed for skipped sets'">—</span>
-            <input v-else :value="s.rir ?? ''" :aria-label="`${ex.name} set ${si+1} RIR`" @input="s.rir = ($event.target as HTMLInputElement).value === '' ? null : Number(($event.target as HTMLInputElement).value)" :disabled="isViewingCompleted" type="number" inputmode="decimal" min="0" max="5" step="0.5" placeholder="—" />
-            <label class="set-toggle"><input v-model="s.done" :aria-label="`${ex.name} set ${si+1} done`" type="checkbox" :disabled="isViewingCompleted" @change="onSetDone(s)" /></label>
-              <div class="set-inline-actions">
-                <button type="button" class="set-action" :class="{active:s.warmup}" :aria-pressed="!!s.warmup" :aria-label="`${ex.name} set ${si+1} warmup`" :title="s.warmup ? 'Change to working set' : 'Mark as warmup'" :disabled="isViewingCompleted || s.skipped" @click="s.warmup=!s.warmup; if(s.warmup)s.rir=null"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 19c-3-4 3-6 0-10m4 10c-3-4 3-8 0-14m4 14c-3-4 3-6 0-10" /></svg></button>
-                <button type="button" class="set-action" :class="{active:s.skipped}" :aria-pressed="!!s.skipped" :aria-label="`${s.skipped?'Unskip':'Skip'} ${ex.name} set ${si+1}`" :title="s.skipped ? 'Unskip set' : 'Skip set'" :disabled="isViewingCompleted" @click="s.skipped=!s.skipped; onSetSkipped(s)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 6 9 6-9 6V6Zm13 0v12" /></svg></button>
-              </div>
-            <div class="set-row-meta">
-              <SetReference :exercise="ex" :workout="activeWorkout" :index="si" />
-              <button v-if="!isViewingCompleted" type="button" class="remove-set-action" :aria-label="`Remove ${ex.name} set ${si+1}`" title="Remove this set" @click="removeSet(ei,si)">× <span>Remove set</span></button>
-              <span v-if="s.warmup || s.skipped" class="set-status" role="status">{{ s.skipped ? (s.warmup ? 'Warmup skipped' : 'Set skipped') : 'Warmup · no RIR needed' }}</span>
-            </div>
+          <WorkoutSets :exercise="ex" :workout="activeWorkout" :step="weightStep" :read-only="isViewingCompleted" @check="onSetDone(ex,$event)" @remove="removeSet(ei,$event)" />
+          <div v-if="!isViewingCompleted" class="lift-add">
+            <button class="text-btn" @click="addSet(ei,true)">+ Warmup</button>
+            <button v-if="!ex.sets.some(s=>s.warmup) && warmupsFor(ei).length" class="text-btn muted" @click="loadWarmups(ei)">Use previous warmups</button>
+            <button class="text-btn" @click="addSet(ei)">+ Working set</button>
           </div>
-
-          <button v-if="!isViewingCompleted" class="text-btn add-working-row" @click="addSet(ei)">+ Add working set</button>
         </article>
-
-        <details v-if="!isViewingCompleted" class="session-extras"><summary>Session options</summary><label class="session-date-field">Workout date<input v-model="activeWorkout.date" type="date" aria-label="Workout date" /></label><button type="button" class="ghost session-add-trigger" @click="openExercisePicker">+ Add or create exercise</button>
+        </template>
+        <details v-if="!isViewingCompleted && !exercisePickerOpen" class="session-extras"><summary>Session options</summary><label class="session-date-field">Workout date<input v-model="activeWorkout.date" type="date" aria-label="Workout date" /></label><button type="button" class="ghost session-add-trigger" @click="openExercisePicker">+ Add or create exercise</button>
         <textarea aria-label="Workout notes" v-model="activeWorkout.notes" placeholder="Workout notes" rows="2"></textarea>
         <button type="button" class="text-btn session-skip-action" @click="skipWorkoutFromOptions">Skip workout</button>
         </details>
         <div v-else-if="activeWorkout.notes" class="session-readonly-notes"><strong>Session notes</strong><p>{{ activeWorkout.notes }}</p></div>
         </div></div>
         <div class="drawer-actions workout-navigation">
-          <button class="ghost nav-previous" :disabled="currentExercise===-1" @click="chooseExercise(currentExercise<=0?-1:currentExercise-1)">{{ currentExercise<=0 ? '← Overview' : '← Previous' }}</button>
-          <div class="navigation-center">
-            <button v-if="!isViewingCompleted" class="primary finish-session-btn" @click="saveWorkout">Finish</button>
-            <span class="nav-progress">{{ currentExercise===-1 ? 'Overview' : (currentExercise+1)+' / '+activeWorkout.exercises.length }}</span>
-          </div>
-          <button class="ghost nav-next" :disabled="!activeWorkout.exercises.length" @click="chooseExercise(currentExercise===-1?0:currentExercise===activeWorkout.exercises.length-1?-1:currentExercise+1)">{{ currentExercise===-1?'Start →':currentExercise===activeWorkout.exercises.length-1?'Overview →':'Next →' }}</button>
+          <RestTimer v-if="liveWorkout" ref="restTimer" :workout="activeWorkout" />
+          <button v-if="exercisePickerOpen" class="ghost nav-previous" @click="exercisePickerOpen=false">← Overview</button>
+          <button v-else-if="currentExercise===-1 && !sessionProgress.completed && !isViewingCompleted" class="primary start-sets"
+            @click="activeWorkout.exercises.length ? chooseExercise(Math.max(0,firstPending)) : openExercisePicker()">{{ activeWorkout.exercises.length?'Start sets →':'Add exercise' }}</button>
+          <template v-else>
+            <button v-if="currentExercise!==-1" class="ghost nav-previous" @click="chooseExercise(currentExercise-1)">{{ currentExercise===0 ? '← Overview' : '← Previous' }}</button>
+            <div class="navigation-center">
+              <button v-if="!isViewingCompleted" class="primary finish-session-btn" :disabled="!sessionProgress.completed" @click="saveWorkout">Finish</button>
+              <button v-else class="primary finish-session-btn" @click="loggerOpen=false">Done</button>
+              <span v-if="currentExercise!==-1" class="nav-progress">{{ currentExercise+1 }} / {{ activeWorkout.exercises.length }}</span>
+            </div>
+            <button class="ghost nav-next" :disabled="!activeWorkout.exercises.length" @click="chooseExercise(currentExercise===-1 ? Math.max(0,firstPending) : currentExercise===activeWorkout.exercises.length-1?-1:currentExercise+1)">{{ currentExercise===-1 ? (isViewingCompleted || firstPending<0?'View sets →':'Resume →') : currentExercise===activeWorkout.exercises.length-1?'Overview →':'Next →' }}</button>
+          </template>
         </div>
       </div>
     </dialog>
